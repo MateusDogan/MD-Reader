@@ -236,12 +236,10 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | [#16](https://github.com/MateusDogan/MD-Reader/issues/16) | P4 | Árvore da pasta na barra lateral |
 | [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | HTML básico no Markdown (só `<br>` e `<kbd>`) |
 | [#28](https://github.com/MateusDogan/MD-Reader/issues/28) | P4 | Acessibilidade básica: contraste, nomes para leitores de tela e teclado |
-| [#29](https://github.com/MateusDogan/MD-Reader/issues/29) | P4 | Barra de status (palavras e tempo de leitura) |
-| [#30](https://github.com/MateusDogan/MD-Reader/issues/30) | P4 | Aviso de versão nova |
-| [#31](https://github.com/MateusDogan/MD-Reader/issues/31) | P4 | Interface em inglês |
 
 Fora do escopo, por decisão: exportar (HTML/PDF/imprimir), fórmulas e diagramas, temas extras,
-busca no conteúdo das pastas e assinar o `.exe`. A distribuição é pelo git.
+busca no conteúdo das pastas, assinar o `.exe` e interface em inglês. A distribuição é pelo git.
+Ainda sem issue: barra de status e aviso de versão nova (baixa prioridade).
 
 ## Licença
 

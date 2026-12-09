@@ -206,6 +206,6 @@ Conferido pelo modo de teste: configurações (aparência e atalhos), menu ☰, 
 Falta (backlog redefinido em 2026-12-09; ver tabela do README):
 1. #18 conferir à mão no Windows 11; #12 Debian.
 2. #16 árvore de pastas e #27 Ctrl+P por nome em todo o PC (via Everything/plocate/fd, sem indexador próprio).
-3. #24 só `<br>` e `<kbd>`; #28 acessibilidade básica; #29 barra de status; #30 aviso de versão; #31 inglês.
-Fora do escopo (decisão do usuário): exportar, KaTeX/Mermaid, temas extras, busca no conteúdo, assinar o `.exe`.
-Distribuição só pelo git.
+3. #24 só `<br>` e `<kbd>`; #28 acessibilidade básica.
+Fora do escopo (decisão do usuário): exportar, KaTeX/Mermaid, temas extras, busca no conteúdo, assinar o `.exe`,
+interface em inglês. Distribuição só pelo git.
