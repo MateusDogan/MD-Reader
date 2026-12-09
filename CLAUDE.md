@@ -63,7 +63,7 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 - `.github/workflows/ci.yml` (testes no Windows e no Ubuntu, janela no Xvfb, instalar/desinstalar)
   e `release.yml` (tag `vX.Y.Z` → executáveis em Releases).
 - `exemplos/`: arquivos `.md` para testes (`tipografia.md` mostra todos os casos da tipografia).
-- `docs/print.png`: print do README. `vendor/LEIA-ME.md` explica as cópias.
+- Sem prints no repositório (decisão do usuário, 2026-12-09); sem KaTeX/Mermaid e sem outros temas. `vendor/LEIA-ME.md` explica as cópias.
 
 ## Decisões e o que foi aprendido
 
@@ -206,4 +206,4 @@ Conferido pelo modo de teste: configurações (aparência e atalhos), menu ☰, 
 Falta:
 1. **#18** (só com mouse/teclado reais): borda, tela cheia, janela vindo para a frente, menu do Snap Layouts.
    Também: a lista de atalhos nas configurações mostra só 6 linhas (rolagem sem barra visível); gravar um atalho.
-2. Opcional: issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status, mais temas).
+2. Opcional: issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status).

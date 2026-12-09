@@ -1,3 +1,3 @@
 /target
-# prints do modo de teste (LEITOR_CAPTURA); o do README fica em docs/
+# prints soltos na raiz (o repositório não guarda prints)
 /*.png

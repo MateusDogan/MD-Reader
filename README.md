@@ -4,8 +4,6 @@ Leitor de Markdown leve e nativo, em Rust, para Windows e Linux (Debian).
 Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 [egui](https://github.com/emilk/egui). O executável tem cerca de 10 MB no Windows e 16 MB no Linux.
 
-![Leitor MD com duas abas abertas e o sumário](docs/print.png)
-
 - [Instalar](#instalar)
 - [Recursos](#recursos)
 - [Atalhos](#atalhos)
@@ -224,7 +222,6 @@ Num repositório privado, os minutos de Actions saem da cota da conta (no plano 
 | `vendor/` | Cópia ajustada do egui_commonmark ([LEIA-ME](vendor/LEIA-ME.md)) |
 | `exemplos/` | Arquivos para testar; `tipografia.md` mostra todos os casos da tipografia |
 | `assets/leitor-md.svg` | Ícone |
-| `docs/` | Imagens do README |
 | `CLAUDE.md` | Contexto e decisões do projeto, para continuar o trabalho numa conversa nova |
 
 ## Pendências
@@ -236,14 +233,11 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | [#18](https://github.com/MateusDogan/MD-Reader/issues/18) | P2 | Conferir à mão no Windows 11: bordas, tela cheia, janela vindo para a frente, Snap Layouts e gravação de atalhos |
 | [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar de verdade, Wayland, CI em `debian:12` e pacote `.deb` |
 | [#14](https://github.com/MateusDogan/MD-Reader/issues/14) | P4 | Exportar para HTML/PDF e imprimir |
-| [#15](https://github.com/MateusDogan/MD-Reader/issues/15) | P4 | Fórmulas (KaTeX) e diagramas Mermaid |
 | [#16](https://github.com/MateusDogan/MD-Reader/issues/16) | P4 | Árvore da pasta na barra lateral |
 | [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | Renderizar HTML básico dentro do Markdown |
-| [#25](https://github.com/MateusDogan/MD-Reader/issues/25) | P4 | Texto dentro de imagens SVG |
 
 Ideias ainda sem issue: `Ctrl+P` para abrir arquivo por nome, busca na pasta, barra de status,
-mais temas, assinar o `.exe`, aviso de versão nova, interface em inglês e acessibilidade.
-Além disso, `docs/print.png` ainda mostra a interface antiga e precisa ser refeito à mão.
+assinar o `.exe`, aviso de versão nova, interface em inglês e acessibilidade.
 
 ## Licença
 
