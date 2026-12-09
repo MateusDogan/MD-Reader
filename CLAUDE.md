@@ -63,6 +63,7 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 - `.github/workflows/ci.yml` (testes no Windows e no Ubuntu, janela no Xvfb, instalar/desinstalar)
   e `release.yml` (tag `vX.Y.Z` → executáveis em Releases).
 - `exemplos/`: arquivos `.md` para testes (`tipografia.md` mostra todos os casos da tipografia).
+- `docs/print.png`: print do README, feito com o modo de teste. `vendor/LEIA-ME.md` explica as cópias.
 
 ## Decisões e o que foi aprendido
 
@@ -186,11 +187,15 @@ Pronto e verificado:
   programa (código de saída 0); com duas, não. `--versao`, `--ajuda`, `--atualizar` (sem versão
   publicada: avisa) e `--instalar` de verdade (versão 0.2.0 instalada, registro conferido).
 
-A verificar:
-- Primeira execução da CI no GitHub (Linux com Xvfb e instalar/desinstalar no Windows).
-- Publicar a primeira versão (tag `v0.2.0`): **pedir ao usuário antes** de criar tag ou release.
-- Janela de configurações (nunca vista na tela), gravação de atalhos, menu ☰, Voltar/Avançar.
-- Janela sem decoração (barra própria): arrastar, clique duplo, redimensionar pelas bordas.
-- Modo foco em tela cheia de verdade (o modo de teste não entra em tela cheia).
-- Se a janela vem para a frente quando recebe um arquivo de outra execução.
-- Rodar no Debian de verdade (a CI usa Ubuntu). Pacote `.deb` (issues #12 e #13).
+- CI verde no Windows e no Ubuntu (commit 19121ed). Versão **v0.2.0 publicada** em Releases
+  (2026-12-09); o `--atualizar` da cópia instalada encontrou a versão e respondeu que já está nela.
+  Para uma versão nova: subir `version` no Cargo.toml, commit e tag `vX.Y.Z`
+  (**pedir ao usuário antes** de criar tag ou release).
+
+Pendências: todas estão nas issues do GitHub (tabela "Pendências" no README). As principais:
+- #18 (P2): testes manuais da interface que o modo de teste não cobre (configurações, gravação
+  de atalhos, menu ☰, Voltar/Avançar, janela sem decoração, tela cheia, janela vir para a frente).
+- #19–#23 (P3): Snap Layouts/sombra no Windows 11, busca em linhas com código, arquivos fora do
+  UTF-8, desempenho em documentos grandes, ícone no `.exe` e tela Sobre.
+- #12 (P4): Debian de verdade, Wayland, job da CI em `debian:12` e pacote `.deb`.
+- O projeto não tem licença definida (decisão do usuário).
