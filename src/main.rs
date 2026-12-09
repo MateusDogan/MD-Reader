@@ -1023,14 +1023,6 @@ impl App {
                                     // separador fino entre o nome e o caminho
                                     let (sep, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
                                     ui.painter().rect_filled(sep, 0.0, p.borda);
-                                    let r = ui
-                                        .add(
-                                            egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
-                                                .wrap_mode(TextWrapMode::Truncate)
-                                                .sense(Sense::click()),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text(completo);
                                     // botão de copiar o caminho completo; vira um "ok" por um instante
                                     let id_copia = egui::Id::new("caminho_copiado");
                                     let agora = ctx.input(|i| i.time);
@@ -1041,9 +1033,21 @@ impl App {
                                     if copiado {
                                         ctx.request_repaint_after(std::time::Duration::from_millis(1600));
                                     }
-                                    if r.clicked() || b.clicked() {
+                                    if b.clicked() {
                                         ctx.copy_text(completo.clone());
                                         ctx.data_mut(|d| d.insert_temp(id_copia, agora));
+                                    }
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
+                                                .wrap_mode(TextWrapMode::Truncate)
+                                                .sense(Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(completo);
+                                    if r.clicked() {
+                                        ctx.copy_text(completo.clone());
+                                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("caminho_copiado"), ctx.input(|i| i.time)));
                                     }
                                     for (texto, dica) in &etiquetas {
                                         let g = texto_cortado(ui, texto, FontId::proportional(11.0), p.fraco, 200.0);
@@ -1898,7 +1902,12 @@ impl App {
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .min_scrolled_height((ctx.screen_rect().height() - 300.0).clamp(300.0, 640.0))
+                    .max_height((ctx.screen_rect().height() - 300.0).clamp(300.0, 640.0))
+                    .auto_shrink([false, true])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| {
                     match self.aba_config {
                         AbaConfig::Aparencia => self.config_aparencia(ui, p),
                         AbaConfig::Atalhos => self.config_atalhos(ui, p),
