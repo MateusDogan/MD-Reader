@@ -13,9 +13,18 @@ Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 - Instância única: abrir outro `.md` (por duplo clique, por exemplo) vira uma aba
   na janela que já está aberta.
 - Recarrega sozinho quando o arquivo é salvo em outro editor.
-- Arrastar e soltar arquivos.
-- Visual em tons quentes, no estilo do app do Claude: barra lateral com as abas
-  (pode ser escondida), barra superior com menu, voltar/avançar, nome e caminho do arquivo.
+- Arrastar e soltar arquivos; arrastar as abas na barra lateral muda a ordem.
+- **Busca** (`Ctrl+F`) com contagem e destaque das ocorrências; `Enter` / `Shift+Enter` navegam.
+- **Sumário** dos títulos (`Ctrl+Shift+O`), que marca a seção visível.
+- **Links relativos**: `outro.md` abre numa aba nova; `#secao` rola até o título.
+- **Imagens locais** com caminho relativo (png, jpg, gif, webp, bmp, svg).
+- Listas de tarefas, notas de rodapé e front-matter YAML (mostrado como uma tabelinha no topo).
+- **Zoom do texto** (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`).
+- **Sessão**: reabre as abas da última vez, cada uma na posição de rolagem em que estava.
+- **Recentes** no menu ☰ e na tela inicial; **Abrir no editor** (`Ctrl+E`, editor configurável).
+- Visual em tons quentes, no estilo do app do Claude: barra lateral com as abas na altura
+  toda (pode ser escondida), barra superior própria com menu, nome e caminho do arquivo e
+  os botões da janela.
 - Configurações (engrenagem ou `Ctrl+,`): tema (sistema, claro ou escuro), cor de
   destaque, tamanho e largura do texto, e **atalhos personalizáveis**. Tudo fica salvo
   entre sessões.
@@ -32,6 +41,10 @@ Os atalhos abaixo são os padrões; todos podem ser trocados em Configurações 
 | `Ctrl+B` | Mostrar/ocultar a barra lateral |
 | `Alt+←` / `Alt+→` | Voltar / avançar no histórico de abas |
 | `Ctrl+PageDown` / `Ctrl+PageUp` | Próxima / anterior na ordem da barra |
+| `Ctrl+F` | Buscar no documento |
+| `Ctrl+Shift+O` | Mostrar/ocultar o sumário |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Aumentar / diminuir / tamanho padrão do texto |
+| `Ctrl+E` | Abrir no editor externo |
 | `Ctrl+,` | Configurações |
 | `Ctrl+D` | Fechar o programa |
 
@@ -42,6 +55,8 @@ Fixos:
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Percorrer as abas por uso recente; soltar o Ctrl confirma, `Esc` cancela |
 | `Ctrl+1` … `Ctrl+8`, `Ctrl+9` | Ir para a aba N / para a última |
 | Botão do meio na aba | Fechar a aba |
+| Arrastar uma aba | Mudar a ordem das abas |
+| `Enter` / `Shift+Enter` / `Esc` na busca | Próxima / anterior / fechar |
 
 ## Compilar
 

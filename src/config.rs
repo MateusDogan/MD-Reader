@@ -17,10 +17,16 @@ pub enum Acao {
     AbaAnterior,
     Configuracoes,
     FecharPrograma,
+    Buscar,
+    AlternarSumario,
+    ZoomMais,
+    ZoomMenos,
+    ZoomPadrao,
+    AbrirNoEditor,
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 10] = [
+    pub const TODAS: [Acao; 16] = [
         Acao::Abrir,
         Acao::FecharAba,
         Acao::Recarregar,
@@ -31,6 +37,12 @@ impl Acao {
         Acao::AbaAnterior,
         Acao::Configuracoes,
         Acao::FecharPrograma,
+        Acao::Buscar,
+        Acao::AlternarSumario,
+        Acao::ZoomMais,
+        Acao::ZoomMenos,
+        Acao::ZoomPadrao,
+        Acao::AbrirNoEditor,
     ];
 
     pub fn nome(self) -> &'static str {
@@ -45,6 +57,12 @@ impl Acao {
             Acao::AbaAnterior => "Aba anterior (ordem da barra)",
             Acao::Configuracoes => "Configurações",
             Acao::FecharPrograma => "Fechar o programa",
+            Acao::Buscar => "Buscar no documento",
+            Acao::AlternarSumario => "Mostrar/ocultar o sumário",
+            Acao::ZoomMais => "Aumentar o texto",
+            Acao::ZoomMenos => "Diminuir o texto",
+            Acao::ZoomPadrao => "Tamanho padrão do texto",
+            Acao::AbrirNoEditor => "Abrir no editor",
         }
     }
 
@@ -62,6 +80,12 @@ impl Acao {
             Acao::AbaAnterior => ctrl(Key::PageUp),
             Acao::Configuracoes => ctrl(Key::Comma),
             Acao::FecharPrograma => ctrl(Key::D),
+            Acao::Buscar => ctrl(Key::F),
+            Acao::AlternarSumario => KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::O),
+            Acao::ZoomMais => ctrl(Key::Equals),
+            Acao::ZoomMenos => ctrl(Key::Minus),
+            Acao::ZoomPadrao => ctrl(Key::Num0),
+            Acao::AbrirNoEditor => ctrl(Key::E),
         }
     }
 }
@@ -83,6 +107,9 @@ impl Tema {
     }
 }
 
+pub const MAX_RECENTES: usize = 12;
+pub const TEXTO_PADRAO: f32 = 15.0;
+
 /// Cores de destaque prontas (a primeira é o padrão, no tom do Claude).
 pub const CORES: [(&str, [u8; 3]); 6] = [
     ("Terracota", [0xD9, 0x77, 0x57]),
@@ -101,6 +128,13 @@ pub struct Config {
     pub tamanho_texto: f32,
     pub largura_texto: f32,
     pub sidebar_aberta: bool,
+    pub sumario_aberto: bool,
+    /// Reabrir as abas da última sessão ao iniciar.
+    pub restaurar_sessao: bool,
+    /// Comando do editor externo (Ctrl+E). Vazio = Bloco de Notas / xdg-open.
+    pub editor: String,
+    /// Arquivos abertos recentemente (o mais novo primeiro).
+    pub recentes: Vec<String>,
     /// Só os atalhos alterados; os demais usam o padrão de `Acao::padrao`.
     pub atalhos: BTreeMap<Acao, KeyboardShortcut>,
 }
@@ -110,9 +144,13 @@ impl Default for Config {
         Self {
             tema: Tema::Sistema,
             destaque: CORES[0].1,
-            tamanho_texto: 15.0,
+            tamanho_texto: TEXTO_PADRAO,
             largura_texto: 720.0,
             sidebar_aberta: true,
+            sumario_aberto: false,
+            restaurar_sessao: true,
+            editor: "code".to_owned(),
+            recentes: Vec::new(),
             atalhos: BTreeMap::new(),
         }
     }
@@ -135,6 +173,13 @@ impl Config {
     pub fn conflito(&self, a: Acao) -> Option<Acao> {
         let s = self.atalho(a);
         Acao::TODAS.into_iter().find(|&b| b != a && self.atalho(b) == s)
+    }
+
+    /// Coloca o arquivo no topo da lista de recentes.
+    pub fn lembrar_recente(&mut self, caminho: &str) {
+        self.recentes.retain(|c| c != caminho);
+        self.recentes.insert(0, caminho.to_owned());
+        self.recentes.truncate(MAX_RECENTES);
     }
 
     pub fn cor_destaque(&self) -> egui::Color32 {
@@ -181,6 +226,18 @@ mod testes {
         let mut c = Config::default();
         c.definir_atalho(Acao::Abrir, Acao::FecharAba.padrao());
         assert_eq!(c.conflito(Acao::Abrir), Some(Acao::FecharAba));
+    }
+
+    #[test]
+    fn recentes_sem_repetir() {
+        let mut c = Config::default();
+        for i in 0..20 {
+            c.lembrar_recente(&format!("{i}.md"));
+        }
+        c.lembrar_recente("5.md");
+        assert_eq!(c.recentes.len(), MAX_RECENTES);
+        assert_eq!(c.recentes[0], "5.md");
+        assert_eq!(c.recentes.iter().filter(|r| *r == "5.md").count(), 1);
     }
 
     #[test]

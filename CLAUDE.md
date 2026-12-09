@@ -24,6 +24,14 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
   painel do Ctrl+Tab e janela de configurações em `egui::Modal`).
 - `src/config.rs`: `Config` (tema, cor de destaque, tamanho/largura do texto, sidebar, atalhos) e
   `Acao` (ações com atalho configurável e seus padrões). Só os atalhos alterados ficam salvos.
+- `src/markdown.rs`: análise do texto com o `pulldown-cmark` (mesma versão do egui_commonmark):
+  front-matter, seções cortadas nos títulos, lista de títulos (`Marco`), links internos, busca e
+  destaque. O documento é **desenhado seção a seção** para saber a posição de cada título na tela
+  (sumário, âncoras, ocorrências da busca). Entre uma referência de nota de rodapé e a última
+  definição o texto não é cortado (as notas só funcionam dentro do mesmo trecho). Definições de
+  link por referência são repetidas no fim de cada seção.
+- `src/sintaxe.rs`: temas .tmTheme gerados com as cores da paleta; troca ` ```rust ` por ` ```rs `
+  (o egui_commonmark procura a sintaxe pela extensão).
 - `src/historico.rs`: histórico de abas para Voltar/Avançar (como num navegador).
 - `src/tema.rs`: paletas clara/escura em tons quentes (inspiradas no app do Claude), estilo do
   egui e fontes do sistema (Segoe UI/Cascadia no Windows; Inter/Noto/DejaVu no Linux).
@@ -78,6 +86,21 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
   enquanto o usuário digitava. Para testar sem teclado, use `explorer.exe arquivo.md` e leia o
   título da janela (`MainWindowTitle`, que mostra a aba ativa).
 
+- **Busca**: as ocorrências são marcadas como `código` (o fundo do código fica na cor de destaque
+  durante a busca). Linhas com código inline, links ou HTML não são marcadas, para não quebrar o
+  Markdown; a seção da ocorrência atual ganha uma barra na lateral e a tela rola até ela.
+- **Links internos** usam os *link hooks* do egui_commonmark. Ele zera os hooks a cada `show`,
+  por isso o clique é lido logo depois de cada seção.
+- **Imagens**: `default_implicit_uri_scheme` recebe `file:///<pasta do arquivo>/`, e as features
+  `load-images` + `svg` instalam os carregadores (o SVG não desenha texto, pois não carrega fontes).
+- **Sessão** salva na chave `"sessao"` do `app.ron` (caminhos e rolagem). A rolagem do egui
+  também é persistida por `id_salt` (o caminho do arquivo).
+- **Zoom**: `zoom_with_keyboard` do egui desligado; Ctrl+= / Ctrl+- mudam só o `tamanho_texto`.
+- **Abrir no editor (Windows)**: `cmd /C ""editor" "arquivo""` com `CREATE_NO_WINDOW`, para achar
+  também scripts como `code.cmd`.
+- **Issues** no GitHub com rótulos P1–P4 (backlog). O `gh` não está instalado; as issues foram
+  criadas pela API com a credencial do git.
+
 ## Estado atual
 
 Pronto e verificado:
@@ -87,6 +110,12 @@ Pronto e verificado:
 
 Interface nova (2026-12-09): verificada por captura de tela nos temas claro e escuro (sidebar,
 topo, conteúdo); configuração salva e lida entre sessões. 14 testes passam.
+
+P2 e P3 (2026-12-09): busca, sumário, zoom, links relativos, sessão, recentes, abrir no editor,
+imagens, tarefas/front-matter e reordenar abas. 24 testes passam. Conferido por captura: sumário,
+front-matter, imagem SVG, tarefas, código, sessão restaurada. Não visto na tela: busca (precisa de
+teclado), clique em links, arrastar abas, zoom, Ctrl+E.
+Pendente do P3: issue "Tipografia avançada" (vendorizar o egui_commonmark).
 
 A verificar:
 - Janela de configurações (nunca vista na tela), gravação de atalhos, menu ☰, Voltar/Avançar (só atalho Alt+←/→).

@@ -4,11 +4,14 @@ mod config;
 mod historico;
 mod icones;
 mod instancia;
+mod markdown;
 mod recentes;
 mod sintaxe;
 mod tema;
 
-use config::{Acao, Config, Tema, CORES};
+use config::{Acao, Config, Tema, CORES, TEXTO_PADRAO};
+use markdown::{Analise, Ocorrencia};
+use serde::{Deserialize, Serialize};
 use eframe::egui::{
     self, text::LayoutJob, vec2, Align, Align2, Color32, FontId, Galley, Key, KeyboardShortcut, Layout,
     Margin, Modifiers, PopupCloseBehavior, RichText, Sense, Stroke, TextWrapMode, Ui,
@@ -20,6 +23,8 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use recentes::{Ciclo, Recentes};
 use std::{
     fs,
+    borrow::Cow,
+    cell::RefCell,
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Receiver},
@@ -35,6 +40,20 @@ struct Documento {
     caminho: PathBuf,
     texto: String,
     cache: CommonMarkCache,
+    /// Seções, títulos, links e front-matter do texto.
+    analise: Analise,
+    /// Prefixo das imagens com caminho relativo (`file://<pasta>/`).
+    esquema_imagens: String,
+    /// Posição de rolagem atual (salva na sessão).
+    rolagem: f32,
+    /// Rolagem a aplicar no próximo quadro (ao restaurar a sessão).
+    restaurar: Option<f32>,
+    /// Topo de cada seção, relativo ao início do documento (do último quadro desenhado).
+    secoes_y: Vec<f32>,
+    /// Fim do último trecho desenhado (para a altura da última seção).
+    altura_total: f32,
+    /// Rolar até esta seção (e fração dela) no próximo quadro.
+    rolar_para: Option<(usize, f32)>,
     /// Mantido vivo enquanto a aba existir; ao ser descartado, para de observar.
     _watcher: Option<RecommendedWatcher>,
     eventos: Option<Receiver<()>>,
@@ -46,7 +65,48 @@ impl Documento {
         let (watcher, eventos) = observar(&caminho, ctx);
         let mut cache = CommonMarkCache::default();
         sintaxe::registrar(&mut cache);
-        Self { id, caminho, texto, cache, _watcher: watcher, eventos }
+        let pasta = caminho.parent().map(|p| p.display().to_string().replace('\\', "/")).unwrap_or_default();
+        let esquema_imagens = if pasta.starts_with('/') { format!("file://{pasta}/") } else { format!("file:///{pasta}/") };
+        let mut d = Self {
+            id,
+            caminho,
+            texto,
+            cache,
+            analise: Analise::default(),
+            esquema_imagens,
+            rolagem: 0.0,
+            restaurar: None,
+            secoes_y: Vec::new(),
+            altura_total: 0.0,
+            rolar_para: None,
+            _watcher: watcher,
+            eventos,
+        };
+        d.analisar();
+        d
+    }
+
+    /// Recalcula seções e registra os links internos (o leitor trata o clique neles).
+    fn analisar(&mut self) {
+        self.analise = markdown::analisar(&self.texto);
+        for l in &self.analise.links_internos {
+            if self.cache.get_link_hook(l).is_none() {
+                self.cache.add_link_hook(l.clone());
+            }
+        }
+    }
+
+    /// Seção e posição do título que tem esta âncora.
+    fn secao_da_ancora(&self, ancora: &str) -> Option<(usize, f32)> {
+        let a = markdown::slug(&markdown::decodificar_url(ancora));
+        self.analise.titulos.iter().find(|m| m.titulo.slug == a).map(|m| (m.secao, m.fracao))
+    }
+
+    /// Posição (relativa ao início do documento) de uma seção e fração dela.
+    fn posicao(&self, secao: usize, fracao: f32) -> Option<f32> {
+        let y0 = *self.secoes_y.get(secao)?;
+        let y1 = self.secoes_y.get(secao + 1).copied().unwrap_or(self.altura_total);
+        Some(y0 + (y1 - y0) * fracao)
     }
 
     fn titulo(&self) -> String {
@@ -67,9 +127,9 @@ impl Documento {
 
     fn recarregar(&mut self) {
         self.texto = ler(&self.caminho);
+        self.analisar();
     }
 
-    /// Recarrega se o arquivo foi salvo desde o último quadro.
     /// Recarrega se o arquivo mudou no disco. Devolve se recarregou.
     fn verificar_mudancas(&mut self) -> bool {
         let mudou = self.eventos.as_ref().is_some_and(|rx| rx.try_iter().count() > 0);
@@ -195,13 +255,136 @@ struct App {
     gravando: Option<Acao>,
     /// Aviso rápido no rodapé (texto, momento em que apareceu).
     aviso: Option<(String, f64)>,
+    /// Barra de busca aberta (Ctrl+F).
+    busca: Option<Busca>,
+    /// Ocorrências da busca na aba ativa.
+    ocorrencias: Vec<Ocorrencia>,
+    /// Aba sendo arrastada na sidebar (índice de origem).
+    arrasto: Option<usize>,
+    /// Arquivos pedidos em menus desenhados com `&self` (abertos no fim do quadro).
+    abrir_pendentes: RefCell<Vec<PathBuf>>,
 }
+
+#[derive(Default)]
+struct Busca {
+    consulta: String,
+    /// Índice da ocorrência atual em `App::ocorrencias`.
+    atual: usize,
+    /// Pôr o foco no campo no próximo quadro.
+    focar: bool,
+    /// (consulta, atual, aba) do último quadro, para rolar só quando mudar.
+    ultima: (String, usize, u64),
+}
+
+/// Abas abertas, salvas ao fechar o programa.
+#[derive(Serialize, Deserialize, Default)]
+struct Sessao {
+    /// (caminho, posição de rolagem)
+    arquivos: Vec<(String, f32)>,
+    ativa: usize,
+}
+
+const CHAVE_SESSAO: &str = "sessao";
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         tema::carregar_fontes(&cc.egui_ctx);
+        // O zoom do egui (Ctrl+= / Ctrl+-) aumentaria a interface toda; aqui só o texto muda.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let cfg: Config = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_CONFIG)).unwrap_or_default();
-        Self { cfg, ..Default::default() }
+        let mut app = Self { cfg, ..Default::default() };
+        if app.cfg.restaurar_sessao {
+            let sessao: Sessao = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_SESSAO)).unwrap_or_default();
+            for (c, y) in &sessao.arquivos {
+                let p = PathBuf::from(c);
+                if p.is_file() {
+                    app.abrir(p, &cc.egui_ctx);
+                    if let Some(d) = app.docs.last_mut() {
+                        d.restaurar = Some(*y);
+                    }
+                }
+            }
+            if !app.docs.is_empty() {
+                app.ativa = sessao.ativa.min(app.docs.len() - 1);
+            }
+        }
+        app
+    }
+
+    fn sessao(&self) -> Sessao {
+        Sessao {
+            arquivos: self.docs.iter().map(|d| (d.caminho.display().to_string(), d.rolagem)).collect(),
+            ativa: self.ativa,
+        }
+    }
+
+    /// Link clicado no documento: `#âncora` rola até o título; `outro.md` abre numa aba.
+    fn abrir_link(&mut self, destino: &str, ctx: &egui::Context) {
+        let Some(d) = self.docs.get_mut(self.ativa) else { return };
+        if let Some(ancora) = destino.strip_prefix('#') {
+            match d.secao_da_ancora(ancora) {
+                Some(alvo) => d.rolar_para = Some(alvo),
+                None => self.aviso = Some((format!("Título não encontrado: #{ancora}"), ctx.input(|i| i.time))),
+            }
+            return;
+        }
+        let (arquivo, ancora) = match destino.split_once('#') {
+            Some((a, b)) => (a, Some(b)),
+            None => (destino, None),
+        };
+        let alvo = d.caminho.parent().unwrap_or(Path::new(".")).join(markdown::decodificar_url(arquivo));
+        if !alvo.is_file() {
+            self.aviso = Some((format!("Arquivo não encontrado: {arquivo}"), ctx.input(|i| i.time)));
+            return;
+        }
+        self.abrir(alvo, ctx);
+        if let (Some(a), Some(d)) = (ancora, self.docs.get_mut(self.ativa)) {
+            d.rolar_para = d.secao_da_ancora(a);
+        }
+    }
+
+    /// Recalcula as ocorrências da busca e rola até a atual quando ela muda.
+    fn atualizar_busca(&mut self) {
+        let (Some(b), Some(d)) = (&mut self.busca, self.docs.get_mut(self.ativa)) else {
+            self.ocorrencias.clear();
+            return;
+        };
+        self.ocorrencias = markdown::buscar(&d.analise.secoes, &b.consulta);
+        if b.atual >= self.ocorrencias.len() {
+            b.atual = 0;
+        }
+        let chave = (b.consulta.clone(), b.atual, d.id);
+        if b.ultima != chave {
+            b.ultima = chave;
+            if let Some(o) = self.ocorrencias.get(b.atual) {
+                d.rolar_para = Some((o.secao, o.fracao));
+            }
+        }
+    }
+
+    fn proxima_ocorrencia(&mut self, para_tras: bool) {
+        let n = self.ocorrencias.len();
+        if let (Some(b), true) = (&mut self.busca, n > 0) {
+            b.atual = if para_tras { (b.atual + n - 1) % n } else { (b.atual + 1) % n };
+        }
+    }
+
+    fn mover_aba(&mut self, de: usize, para: usize) {
+        if de >= self.docs.len() {
+            return;
+        }
+        let id_ativa = self.docs.get(self.ativa).map(|d| d.id);
+        let d = self.docs.remove(de);
+        let para = if para > de { para - 1 } else { para }.min(self.docs.len());
+        self.docs.insert(para, d);
+        if let Some(i) = id_ativa.and_then(|id| self.indice_do_id(id)) {
+            self.ativa = i;
+        }
+    }
+
+    fn zoom(&mut self, tamanho: f32, ctx: &egui::Context) {
+        self.cfg.tamanho_texto = tamanho.clamp(10.0, 32.0);
+        self.aviso = Some((format!("Texto: {} px", self.cfg.tamanho_texto), ctx.input(|i| i.time)));
     }
 
     /// Abre o arquivo numa nova aba, ou só ativa a aba se ele já estiver aberto.
@@ -211,6 +394,7 @@ impl App {
             self.ativa = i;
             return;
         }
+        self.cfg.lembrar_recente(&p.display().to_string());
         self.proximo_id += 1;
         self.docs.push(Documento::abrir(self.proximo_id, p, ctx));
         self.recentes.tocar(self.proximo_id);
@@ -307,6 +491,22 @@ impl App {
             Acao::AbaProxima | Acao::AbaAnterior => {}
             Acao::Configuracoes => self.config_aberta = !self.config_aberta,
             Acao::FecharPrograma => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Acao::Buscar => {
+                if !self.docs.is_empty() {
+                    self.busca.get_or_insert_with(Busca::default).focar = true;
+                }
+            }
+            Acao::AlternarSumario => self.cfg.sumario_aberto = !self.cfg.sumario_aberto,
+            Acao::ZoomMais => self.zoom(self.cfg.tamanho_texto + 1.0, ctx),
+            Acao::ZoomMenos => self.zoom(self.cfg.tamanho_texto - 1.0, ctx),
+            Acao::ZoomPadrao => self.zoom(TEXTO_PADRAO, ctx),
+            Acao::AbrirNoEditor => {
+                if let Some(d) = self.docs.get(self.ativa) {
+                    if let Err(e) = abrir_no_editor(&self.cfg.editor, &d.caminho) {
+                        self.aviso = Some((format!("Não consegui abrir o editor: {e}"), ctx.input(|i| i.time)));
+                    }
+                }
+            }
         }
     }
 
@@ -374,6 +574,10 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Num9)) && n > 0 {
             self.ativa = n - 1;
         }
+        // "+" do teclado numérico também aumenta o texto.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Plus)) {
+            self.executar(Acao::ZoomMais, ctx);
+        }
     }
 
     // ---------------------------------------------------------------- interface
@@ -398,15 +602,33 @@ impl App {
                 ("Abrir arquivos…", Acao::Abrir),
                 ("Recarregar", Acao::Recarregar),
                 ("Fechar aba", Acao::FecharAba),
+                ("Abrir no editor", Acao::AbrirNoEditor),
+                ("Buscar…", Acao::Buscar),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
                     acoes.push(a);
                 }
             }
             ui.separator();
-            for (rotulo, a) in [("Barra lateral", Acao::AlternarSidebar), ("Configurações", Acao::Configuracoes)] {
+            for (rotulo, a) in [
+                ("Barra lateral", Acao::AlternarSidebar),
+                ("Sumário", Acao::AlternarSumario),
+                ("Configurações", Acao::Configuracoes),
+            ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
                     acoes.push(a);
+                }
+            }
+            let recentes: Vec<PathBuf> = cfg.recentes.iter().map(PathBuf::from).filter(|p| p.is_file()).take(8).collect();
+            if !recentes.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("   Recentes").size(11.5).color(ui.visuals().weak_text_color()));
+                for p in recentes {
+                    let nome = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let pasta = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    if item_menu(ui, &nome, &pasta) {
+                        self.abrir_pendentes.borrow_mut().push(p);
+                    }
                 }
             }
             ui.separator();
@@ -460,6 +682,18 @@ impl App {
                         if icones::botao(ui, Icone::Recarregar, &dica, doc.is_some(), false).clicked() {
                             acoes.push(Acao::Recarregar);
                         }
+                        let dica = format!("Abrir no editor ({})", atalho(Acao::AbrirNoEditor));
+                        if icones::botao(ui, Icone::Editar, &dica, doc.is_some(), false).clicked() {
+                            acoes.push(Acao::AbrirNoEditor);
+                        }
+                        let dica = format!("Sumário ({})", atalho(Acao::AlternarSumario));
+                        if icones::botao(ui, Icone::Sumario, &dica, doc.is_some(), cfg.sumario_aberto && doc.is_some()).clicked() {
+                            acoes.push(Acao::AlternarSumario);
+                        }
+                        let dica = format!("Buscar ({})", atalho(Acao::Buscar));
+                        if icones::botao(ui, Icone::Buscar, &dica, doc.is_some(), self.busca.is_some()).clicked() {
+                            acoes.push(Acao::Buscar);
+                        }
                         ui.add_space(12.0);
 
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -503,6 +737,7 @@ impl App {
         let mut fechar = None;
         let mut abrir = false;
         let mut acoes: Vec<Acao> = Vec::new();
+        let mut mover = None;
         let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
@@ -541,9 +776,14 @@ impl App {
 
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    let mut retangulos = Vec::with_capacity(self.docs.len());
                     for (i, d) in self.docs.iter().enumerate() {
                         let largura = ui.available_width();
-                        let (rect, resp) = ui.allocate_exact_size(vec2(largura, 48.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(largura, 48.0), Sense::click_and_drag());
+                        retangulos.push(rect);
+                        if resp.drag_started_by(egui::PointerButton::Primary) {
+                            self.arrasto = Some(i);
+                        }
                         let ativa = i == self.ativa;
                         let sobre = ui.rect_contains_pointer(rect);
 
@@ -591,7 +831,31 @@ impl App {
                         if resp.middle_clicked() {
                             fechar = Some(i);
                         }
-                        resp.on_hover_text(d.caminho.display().to_string());
+                        if self.arrasto.is_none() {
+                            resp.on_hover_text(d.caminho.display().to_string());
+                        }
+                    }
+
+                    // Arrastando uma aba: linha onde ela vai entrar; soltar confirma.
+                    if let Some(origem) = self.arrasto {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+                            let destino = retangulos.iter().filter(|r| r.center().y < pos.y).count();
+                            let y = match retangulos.get(destino) {
+                                Some(r) => r.top() - 1.0,
+                                None => retangulos.last().map_or(0.0, |r| r.bottom() + 1.0),
+                            };
+                            if destino != origem && destino != origem + 1 {
+                                let x = retangulos.first().map_or(0.0..=0.0, |r| r.left() + 4.0..=r.right() - 4.0);
+                                ui.painter().hline(x, y, Stroke::new(2.0_f32, p.destaque));
+                            }
+                            if ui.ctx().input(|i| i.pointer.any_released()) {
+                                mover = Some((origem, destino));
+                            }
+                        }
+                        if !ui.ctx().input(|i| i.pointer.any_down()) {
+                            self.arrasto = None;
+                        }
                     }
                 });
             });
@@ -607,6 +871,10 @@ impl App {
         }
         if let Some(i) = fechar {
             self.fechar(i);
+        }
+        if let Some((de, para)) = mover {
+            self.arrasto = None;
+            self.mover_aba(de, para);
         }
     }
 
@@ -648,30 +916,82 @@ impl App {
         .chain([("Ctrl+Tab".to_owned(), "Abas por uso recente".to_owned())])
         .collect();
 
+        let consulta = self.busca.as_ref().map(|b| b.consulta.clone()).filter(|q| !q.is_empty());
+        let secao_atual = consulta.as_ref().and_then(|_| self.ocorrencias.get(self.busca.as_ref()?.atual)).map(|o| o.secao);
+        let mut links: Vec<String> = Vec::new();
+        let recentes: Vec<PathBuf> = self.cfg.recentes.iter().map(PathBuf::from).filter(|p| p.is_file()).take(6).collect();
+        let mut abrir_recente = None;
+        let mut area = egui::Rect::NOTHING;
+
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.fundo)).show(ctx, |ui| {
+            area = ui.max_rect();
             match self.docs.get_mut(self.ativa) {
                 Some(d) => {
-                    // id_salt por arquivo: cada aba guarda a própria posição de rolagem.
-                    egui::ScrollArea::vertical()
-                        .id_salt(d.caminho.display().to_string())
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let disponivel = ui.available_width();
-                            let largura = largura_max.min(disponivel - 56.0).max(200.0);
-                            let margem = ((disponivel - largura) / 2.0).max(28.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(margem);
-                                ui.vertical(|ui| {
-                                    ui.set_width(largura);
-                                    ui.add_space(26.0);
-                                    CommonMarkViewer::new()
-                                        .syntax_theme_light(sintaxe::CLARO)
-                                        .syntax_theme_dark(sintaxe::ESCURO)
-                                        .show(ui, &mut d.cache, &d.texto);
-                                    ui.add_space(60.0);
-                                });
+                    let Documento { analise, cache, secoes_y, rolar_para, restaurar, rolagem, esquema_imagens, caminho, altura_total, .. } =
+                        d;
+                    // id_salt pelo caminho: cada arquivo guarda a própria posição de rolagem.
+                    let mut rolavel =
+                        egui::ScrollArea::vertical().id_salt(("doc", caminho.display().to_string())).auto_shrink([false, false]);
+                    if let Some(y) = restaurar.take() {
+                        rolavel = rolavel.vertical_scroll_offset(y);
+                    }
+                    let saida = rolavel.show(ui, |ui| {
+                        let origem = ui.cursor().top();
+                        let disponivel = ui.available_width();
+                        let largura = largura_max.min(disponivel - 56.0).max(200.0);
+                        let margem = ((disponivel - largura) / 2.0).max(28.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(margem);
+                            ui.vertical(|ui| {
+                                ui.set_width(largura);
+                                ui.add_space(26.0);
+                                if !analise.metadados.is_empty() {
+                                    metadados(ui, p, &analise.metadados);
+                                    ui.add_space(14.0);
+                                }
+                                secoes_y.resize(analise.secoes.len(), 0.0);
+                                let fundo_busca = tema::misturar(p.fundo, p.destaque, 0.42);
+                                for (i, secao) in analise.secoes.iter().enumerate() {
+                                    let y0 = ui.cursor().top();
+                                    let texto = match &consulta {
+                                        Some(q) => Cow::Owned(markdown::destacar(&secao.texto, q)),
+                                        None => Cow::Borrowed(secao.texto.as_str()),
+                                    };
+                                    ui.push_id(i, |ui| {
+                                        if consulta.is_some() {
+                                            ui.visuals_mut().code_bg_color = fundo_busca;
+                                        }
+                                        CommonMarkViewer::new()
+                                            .syntax_theme_light(sintaxe::CLARO)
+                                            .syntax_theme_dark(sintaxe::ESCURO)
+                                            .default_implicit_uri_scheme(esquema_imagens.as_str())
+                                            .show(ui, cache, &texto);
+                                    });
+                                    // O egui_commonmark zera os links a cada `show`: lê logo depois.
+                                    links.extend(cache.link_hooks().iter().filter(|(_, &c)| c).map(|(l, _)| l.clone()));
+                                    let y1 = ui.cursor().top();
+                                    secoes_y[i] = y0 - origem;
+                                    if secao_atual == Some(i) {
+                                        let x = ui.min_rect().left() - 16.0;
+                                        let barra = egui::Rect::from_min_max(egui::pos2(x, y0 + 2.0), egui::pos2(x + 3.0, y1 - 6.0));
+                                        ui.painter().rect_filled(barra, 2.0, p.destaque);
+                                    }
+                                    if let Some((alvo, fracao)) = *rolar_para {
+                                        if alvo == i {
+                                            *rolar_para = None;
+                                            let y = y0 + (y1 - y0) * fracao;
+                                            let r = egui::Rect::from_min_size(egui::pos2(ui.min_rect().left(), y - 18.0), vec2(1.0, 40.0));
+                                            let titulo = analise.titulos.iter().any(|m| m.secao == i && m.fracao == fracao);
+                                            ui.scroll_to_rect(r, Some(if titulo { Align::TOP } else { Align::Center }));
+                                        }
+                                    }
+                                }
+                                *altura_total = ui.cursor().top() - origem;
+                                ui.add_space(60.0);
                             });
                         });
+                    });
+                    *rolagem = saida.state.offset.y;
                 }
                 None => {
                     ui.vertical_centered(|ui| {
@@ -686,6 +1006,21 @@ impl App {
                             .min_size(vec2(170.0, 40.0));
                         if ui.add(botao).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             abrir = true;
+                        }
+                        if !recentes.is_empty() {
+                            ui.add_space(26.0);
+                            ui.label(RichText::new("Recentes").size(12.0).color(p.fraco));
+                            ui.add_space(4.0);
+                            for c in &recentes {
+                                let nome = c.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                let r = ui
+                                    .add(egui::Label::new(RichText::new(nome).color(p.destaque)).sense(Sense::click()))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(c.display().to_string());
+                                if r.clicked() {
+                                    abrir_recente = Some(c.clone());
+                                }
+                            }
                         }
                         ui.add_space(28.0);
                         for (tecla, texto) in &atalhos_dicas {
@@ -710,6 +1045,151 @@ impl App {
 
         if abrir {
             self.dialogo_abrir(ctx);
+        }
+        if let Some(c) = abrir_recente {
+            self.abrir(c, ctx);
+        }
+        for l in links {
+            self.abrir_link(&l, ctx);
+        }
+        if self.busca.is_some() && !self.docs.is_empty() {
+            self.barra_busca(ctx, p, area);
+        }
+    }
+
+    /// Barra de busca flutuante no canto do documento.
+    fn barra_busca(&mut self, ctx: &egui::Context, p: &Paleta, area: egui::Rect) {
+        let n = self.ocorrencias.len();
+        let Some(b) = &mut self.busca else { return };
+        let mut fechar = false;
+        let mut passo: Option<bool> = None;
+        let largura = 330.0;
+        egui::Area::new(egui::Id::new("barra_busca"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(area.right() - largura - 22.0, area.top() + 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(p.janela)
+                    .stroke(Stroke::new(1.0_f32, p.borda))
+                    .corner_radius(10.0)
+                    .shadow(egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(40) })
+                    .inner_margin(Margin { left: 10, right: 4, top: 4, bottom: 4 })
+                    .show(ui, |ui| {
+                        ui.set_width(largura - 14.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let r_icone = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover()).0;
+                            icones::desenhar(ui.painter(), r_icone.shrink(1.0), Icone::Buscar, p.fraco);
+                            ui.add_space(4.0);
+                            let campo = ui.add(
+                                egui::TextEdit::singleline(&mut b.consulta)
+                                    .id(egui::Id::new("campo_busca"))
+                                    .hint_text("Buscar no documento")
+                                    .frame(false)
+                                    .desired_width(150.0),
+                            );
+                            if std::mem::take(&mut b.focar) {
+                                campo.request_focus();
+                                if let Some(mut estado) = egui::TextEdit::load_state(ctx, campo.id) {
+                                    let tudo = egui::text::CCursorRange::two(
+                                        egui::text::CCursor::new(0),
+                                        egui::text::CCursor::new(b.consulta.chars().count()),
+                                    );
+                                    estado.cursor.set_char_range(Some(tudo));
+                                    estado.store(ctx, campo.id);
+                                }
+                            }
+                            if campo.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
+                                passo = Some(ctx.input(|i| i.modifiers.shift));
+                                campo.request_focus();
+                            }
+                            let contagem = if b.consulta.is_empty() {
+                                String::new()
+                            } else if n == 0 {
+                                "nenhum".to_owned()
+                            } else {
+                                format!("{}/{}", b.atual + 1, n)
+                            };
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icones::botao(ui, Icone::Fechar, "Fechar (Esc)", true, false).clicked() {
+                                    fechar = true;
+                                }
+                                if icones::botao(ui, Icone::Abaixo, "Próxima (Enter)", n > 0, false).clicked() {
+                                    passo = Some(false);
+                                }
+                                if icones::botao(ui, Icone::Acima, "Anterior (Shift+Enter)", n > 0, false).clicked() {
+                                    passo = Some(true);
+                                }
+                                ui.label(RichText::new(contagem).size(12.0).color(p.fraco));
+                            });
+                        });
+                    });
+            });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.config_aberta {
+            fechar = true;
+        }
+        if fechar {
+            self.busca = None;
+        } else if let Some(para_tras) = passo {
+            self.proxima_ocorrencia(para_tras);
+        }
+    }
+
+    /// Painel à direita com os títulos do documento.
+    fn sumario(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let Some(d) = self.docs.get_mut(self.ativa) else { return };
+        let menor = d.analise.titulos.iter().map(|m| m.titulo.nivel).min().unwrap_or(1);
+        // título visível: o último cujo topo já passou do alto da tela
+        let visivel = d
+            .analise
+            .titulos
+            .iter()
+            .rposition(|m| d.posicao(m.secao, m.fracao).is_some_and(|y| y <= d.rolagem + 80.0));
+        let mut ir = None;
+        egui::SidePanel::right("sumario")
+            .resizable(true)
+            .default_width(240.0)
+            .width_range(170.0..=420.0)
+            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 10 }))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Sumário").size(12.0).color(p.fraco));
+                });
+                ui.add_space(6.0);
+                if d.analise.titulos.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Sem títulos").color(p.fraco));
+                    });
+                    return;
+                }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for (i, m) in d.analise.titulos.iter().enumerate() {
+                        let t = &m.titulo;
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                        let atual = visivel == Some(i);
+                        if resp.hovered() {
+                            ui.painter().rect_filled(rect, 6.0, p.hover);
+                        }
+                        if atual {
+                            let barra = egui::Rect::from_min_size(rect.left_top() + vec2(0.0, 6.0), vec2(2.5, 16.0));
+                            ui.painter().rect_filled(barra, 1.0, p.destaque);
+                        }
+                        let recuo = 10.0 + (t.nivel.saturating_sub(menor)) as f32 * 14.0;
+                        let cor = if atual { p.texto } else { p.fraco };
+                        let tamanho = if t.nivel == menor { 13.5 } else { 13.0 };
+                        let g = texto_cortado(ui, &t.texto, FontId::proportional(tamanho), cor, rect.width() - recuo - 6.0);
+                        ui.painter().galley(egui::pos2(rect.left() + recuo, rect.center().y - g.size().y / 2.0), g, cor);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&t.texto).clicked() {
+                            ir = Some((m.secao, m.fracao));
+                        }
+                    }
+                });
+            });
+        if ir.is_some() {
+            d.rolar_para = ir;
         }
     }
 
@@ -849,10 +1329,24 @@ impl App {
         });
 
         titulo(ui, "Tamanho do texto");
-        ui.add(egui::Slider::new(&mut self.cfg.tamanho_texto, 12.0..=22.0).step_by(0.5).suffix(" px"));
+        ui.add(egui::Slider::new(&mut self.cfg.tamanho_texto, 10.0..=32.0).step_by(0.5).suffix(" px"));
 
         titulo(ui, "Largura máxima do texto");
         ui.add(egui::Slider::new(&mut self.cfg.largura_texto, 560.0..=1400.0).step_by(20.0).suffix(" px"));
+
+        ui.add_space(8.0);
+        ui.separator();
+        titulo(ui, "Editor externo");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.editor).hint_text("code, notepad, gedit…").desired_width(220.0));
+            let atalho = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::AbrirNoEditor));
+            ui.label(RichText::new(format!("comando usado por \"Abrir no editor\" ({atalho})")).color(p.fraco).size(12.5));
+        });
+        titulo(ui, "Sessão");
+        ui.checkbox(&mut self.cfg.restaurar_sessao, "Reabrir as abas da última vez ao iniciar");
+        if !self.cfg.recentes.is_empty() && ui.button("Limpar arquivos recentes").clicked() {
+            self.cfg.recentes.clear();
+        }
 
         ui.add_space(16.0);
         if ui.button("Restaurar aparência padrão").clicked() {
@@ -909,6 +1403,9 @@ impl App {
                 ("Ctrl+1 … Ctrl+8", "Ir para a aba N"),
                 ("Ctrl+9", "Ir para a última aba"),
                 ("Botão do meio", "Fechar a aba clicada"),
+                ("Arrastar uma aba", "Mudar a ordem das abas"),
+                ("Enter / Shift+Enter", "Próxima / anterior ocorrência na busca"),
+                ("Esc", "Fechar a busca"),
             ] {
                 ui.label(RichText::new(tecla).monospace().color(p.texto));
                 ui.label(RichText::new(texto).color(p.fraco));
@@ -922,6 +1419,47 @@ impl App {
             self.gravando = None;
         }
     }
+}
+
+/// Front-matter do arquivo, como uma pequena tabela discreta.
+fn metadados(ui: &mut Ui, p: &Paleta, pares: &[(String, String)]) {
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0_f32, p.borda))
+        .corner_radius(8.0)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::Grid::new("metadados").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                for (k, v) in pares {
+                    ui.label(RichText::new(k).size(12.5).color(p.fraco));
+                    ui.label(RichText::new(v).size(12.5).color(p.texto));
+                    ui.end_row();
+                }
+            });
+        });
+}
+
+/// Abre o arquivo no editor configurado, sem travar o leitor.
+fn abrir_no_editor(editor: &str, arquivo: &Path) -> std::io::Result<()> {
+    let editor = editor.trim();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const SEM_JANELA: u32 = 0x0800_0000; // CREATE_NO_WINDOW
+        let editor = if editor.is_empty() { "notepad" } else { editor };
+        // Pelo cmd, para achar também scripts como `code.cmd` no PATH.
+        // `cmd /C ""prog" "arq""`: o cmd tira só as aspas externas.
+        std::process::Command::new("cmd")
+            .raw_arg(format!("/C \"\"{editor}\" \"{}\"\"", arquivo.display()))
+            .creation_flags(SEM_JANELA)
+            .spawn()?;
+    }
+    #[cfg(not(windows))]
+    {
+        let editor = if editor.is_empty() { "xdg-open" } else { editor };
+        std::process::Command::new(editor).arg(arquivo).spawn()?;
+    }
+    Ok(())
 }
 
 /// Cor de fundo efetiva: se o item não tem fundo próprio, usa a da sidebar.
@@ -953,6 +1491,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, CHAVE_CONFIG, &self.cfg);
+        eframe::set_value(storage, CHAVE_SESSAO, &self.sessao());
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -1015,7 +1554,15 @@ impl eframe::App for App {
             self.sidebar(ctx, &p);
         }
         self.topo(ctx, &p);
+        if self.cfg.sumario_aberto && !self.docs.is_empty() {
+            self.sumario(ctx, &p);
+        }
+        self.atualizar_busca();
         self.conteudo(ctx, &p);
+        let pendentes: Vec<PathBuf> = self.abrir_pendentes.borrow_mut().drain(..).collect();
+        for c in pendentes {
+            self.abrir(c, ctx);
+        }
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
         self.mostrar_aviso(ctx, &p);
@@ -1148,11 +1695,15 @@ fn main() -> eframe::Result {
                 instancia::atender(l, tx, move || ctx.request_repaint());
                 app.externos = Some(rx);
             }
+            // Arquivos da linha de comando entram depois das abas restauradas;
+            // o primeiro deles fica ativo.
+            let mut primeiro = None;
             for p in arquivos {
                 app.abrir(p, &cc.egui_ctx);
+                primeiro.get_or_insert(app.ativa);
             }
-            if !app.docs.is_empty() {
-                app.ativa = 0;
+            if let Some(i) = primeiro {
+                app.ativa = i;
             }
             Ok(Box::new(app))
         }),
