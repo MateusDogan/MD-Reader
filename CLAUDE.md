@@ -38,9 +38,11 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 - **App padrão no Windows 11**: escrever o valor padrão de `HKCU\Software\Classes\.md` NÃO basta.
   O Explorer usa o `UserChoice`, que é protegido por hash e só pode ser definido pela interface do Windows.
   Não tente forjar esse hash. O usuário definiu o Leitor MD como padrão em Configurações → Aplicativos padrão.
-- **Ctrl+Tab**: o egui-winit trata o Tab como navegação de foco, então o código procura o
-  evento `Key::Tab` com Ctrl direto em `i.events` (pela tecla lógica ou pela física), em vez
-  de usar `consume_shortcut`.
+- **Ctrl+Tab**: o egui usa o Tab para mover o foco entre widgets, então sem cuidado o Tab
+  "vazava" e movia o foco junto com o ciclo das abas. A solução é `eframe::App::raw_input_hook`:
+  ele tira os eventos de Ctrl+Tab de `RawInput.events` antes do egui processar a entrada e os
+  guarda em `ctrl_tab_pendentes`. Não use `consume_shortcut` para o Tab, porque nesse ponto o
+  foco já se moveu.
 - **Ordem de uso recente (MRU)**: copiada do `browser-ctrlTab.js` do Firefox
   (`browser/components/tabbrowser/content/` no gecko-dev):
   - um array `_recentlyUsedTabs`. Ao selecionar uma aba, ela vai para a frente (`attachTab(tab, 0)`);
@@ -67,8 +69,8 @@ Pronto e verificado:
 - Associação de `.md` no Windows funcionando, definida pelo usuário.
 
 A verificar:
-- Ctrl+Tab e Ctrl+Shift+Tab com o teclado de verdade (o painel MRU nunca foi visto na tela),
-  além de Ctrl+PageUp/PageDown, Ctrl+O e F5.
+- O Ctrl+Tab MRU foi confirmado pelo usuário. Falta confirmar que o Tab não move mais o foco junto,
+  além de Ctrl+Shift+Tab, Ctrl+PageUp/PageDown, Ctrl+O e F5.
 - Se a janela vem para a frente quando recebe um arquivo de outra execução.
 - Compilar e testar no Debian. Falta também a associação de arquivos lá (`.desktop` + `xdg-mime`).
 

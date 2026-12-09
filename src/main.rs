@@ -128,6 +128,8 @@ struct App {
     recentes: Recentes,
     /// Ctrl+Tab em andamento (Ctrl ainda segurado).
     ciclo: Option<Ciclo>,
+    /// Ctrl+Tab recebidos neste quadro (true = com Shift), tirados da entrada do egui.
+    ctrl_tab_pendentes: Vec<bool>,
 }
 
 /// Atraso antes de mostrar o painel do Ctrl+Tab, como no Firefox (200 ms):
@@ -211,7 +213,6 @@ impl App {
     fn atalhos(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
         let ctrl = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let ctrl_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
         let usar = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
 
         // Diagnóstico: com LEITOR_LOG definido, registra as teclas recebidas.
@@ -263,27 +264,13 @@ impl App {
                 d.recarregar();
             }
         }
+        // Ctrl+Tab já foi separado em `raw_input_hook` (antes do egui ver a tecla).
+        let agora = ctx.input(|i| i.time);
+        for para_tras in std::mem::take(&mut self.ctrl_tab_pendentes) {
+            self.ciclar(para_tras, agora);
+        }
         let n = self.docs.len();
         if n > 0 {
-            // Ctrl+Tab: procura o evento direto (tecla lógica ou física), já que o egui
-            // usa o Tab para navegar o foco. Ctrl+PageDown/PageUp são a alternativa garantida.
-            let tab = ctx.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, physical_key, pressed: true, modifiers, .. }
-                        if modifiers.command
-                            && (*key == Key::Tab || *physical_key == Some(Key::Tab)) =>
-                    {
-                        Some(modifiers.shift)
-                    }
-                    _ => None,
-                })
-            });
-            if let Some(para_tras) = tab {
-                let agora = ctx.input(|i| i.time);
-                self.ciclar(para_tras, agora);
-            }
-            let _ = usar(ctrl_shift(Key::Tab));
-            let _ = usar(ctrl(Key::Tab));
             // Ctrl+PageUp/PageDown: ordem da barra de abas.
             let anterior = usar(ctrl(Key::PageUp));
             let proxima = usar(ctrl(Key::PageDown));
@@ -371,6 +358,24 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Roda antes do egui processar a entrada. O Tab, para o egui, move o foco entre
+    /// botões e abas; com o Ctrl segurado isso aconteceria junto com o ciclo das abas.
+    /// Então os eventos de Ctrl+Tab saem daqui e só o nosso ciclo os recebe.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        raw.events.retain(|e| match e {
+            egui::Event::Key { key, physical_key, pressed, modifiers, .. }
+                if modifiers.command
+                    && (*key == egui::Key::Tab || *physical_key == Some(egui::Key::Tab)) =>
+            {
+                if *pressed {
+                    self.ctrl_tab_pendentes.push(modifiers.shift);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         for d in &mut self.docs {
             d.verificar_mudancas();
