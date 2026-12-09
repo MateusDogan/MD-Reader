@@ -8,8 +8,6 @@ use std::f32::consts::TAU;
 pub enum Icone {
     Menu,
     Sidebar,
-    Voltar,
-    Avancar,
     Recarregar,
     Config,
     Mais,
@@ -64,12 +62,6 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
             p.rect_stroke(caixa, 3.0, s, egui::StrokeKind::Middle);
             p.line_segment([em(0.38, 0.1), em(0.38, 0.9)], s);
         }
-        Icone::Voltar => {
-            p.add(Shape::line(vec![em(0.62, 0.15), em(0.3, 0.5), em(0.62, 0.85)], s));
-        }
-        Icone::Avancar => {
-            p.add(Shape::line(vec![em(0.38, 0.15), em(0.7, 0.5), em(0.38, 0.85)], s));
-        }
         Icone::Recarregar => {
             let raio = w * 0.4;
             let (ini, fim) = (-TAU * 0.20, TAU * 0.62); // arco aberto em cima à direita
@@ -116,4 +108,59 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
             p.add(Shape::line(vec![em(0.6, 0.05), em(0.6, 0.3), em(0.84, 0.3)], s));
         }
     }
+}
+
+/// Botões da janela (minimizar, maximizar/restaurar, fechar), no estilo do Windows 11:
+/// retângulo da altura do topo, sem cantos; o de fechar fica vermelho ao passar o mouse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Janela {
+    Minimizar,
+    Maximizar,
+    Restaurar,
+    Fechar,
+}
+
+pub fn botao_janela(ui: &mut Ui, tipo: Janela, altura: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(46.0, altura), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        let fechar = tipo == Janela::Fechar;
+        let mut cor = v.widgets.noninteractive.fg_stroke.color;
+        if resp.hovered() {
+            let fundo = if fechar {
+                Color32::from_rgb(0xC4, 0x2B, 0x1C)
+            } else if resp.is_pointer_button_down_on() {
+                v.widgets.active.weak_bg_fill
+            } else {
+                v.widgets.hovered.weak_bg_fill
+            };
+            ui.painter().rect_filled(rect, 0.0, fundo);
+            if fechar {
+                cor = Color32::WHITE;
+            }
+        } else {
+            cor = cor.gamma_multiply(0.85);
+        }
+        let s = Stroke::new(1.0_f32, cor);
+        let c = rect.center();
+        let p = ui.painter();
+        match tipo {
+            Janela::Minimizar => {
+                p.line_segment([c + vec2(-5.0, 0.5), c + vec2(5.0, 0.5)], s);
+            }
+            Janela::Maximizar => {
+                p.rect_stroke(Rect::from_center_size(c, vec2(10.0, 10.0)), 1.5, s, egui::StrokeKind::Inside);
+            }
+            Janela::Restaurar => {
+                p.rect_stroke(Rect::from_center_size(c + vec2(-1.0, 1.0), vec2(8.0, 8.0)), 1.5, s, egui::StrokeKind::Inside);
+                p.line_segment([c + vec2(-3.0, -4.5), c + vec2(4.5, -4.5)], s);
+                p.line_segment([c + vec2(4.5, -4.5), c + vec2(4.5, 3.0)], s);
+            }
+            Janela::Fechar => {
+                p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], s);
+                p.line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], s);
+            }
+        }
+    }
+    resp
 }

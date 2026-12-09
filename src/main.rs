@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use historico::Historico;
-use icones::Icone;
+use icones::{Icone, Janela};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use recentes::{Ciclo, Recentes};
 use std::{
@@ -371,64 +371,80 @@ impl App {
 
     // ---------------------------------------------------------------- interface
 
+    /// Botões de navegação (☰ e sidebar). Ficam no topo da sidebar,
+    /// ou no topo do conteúdo quando a sidebar está fechada, como no app do Claude.
+    fn botoes_nav(&self, ui: &mut egui::Ui, acoes: &mut Vec<Acao>) {
+        let ctx = ui.ctx().clone();
+        let cfg = &self.cfg;
+        let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
+        ui.spacing_mut().item_spacing.x = 2.0;
+
+        let id_menu = ui.make_persistent_id("menu");
+        let aberto = ui.memory(|m| m.is_popup_open(id_menu));
+        let menu = icones::botao(ui, Icone::Menu, "Menu", true, aberto);
+        if menu.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(id_menu));
+        }
+        egui::popup_below_widget(ui, id_menu, &menu, PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (rotulo, a) in [
+                ("Abrir arquivos…", Acao::Abrir),
+                ("Recarregar", Acao::Recarregar),
+                ("Fechar aba", Acao::FecharAba),
+            ] {
+                if item_menu(ui, rotulo, &atalho(a)) {
+                    acoes.push(a);
+                }
+            }
+            ui.separator();
+            for (rotulo, a) in [("Barra lateral", Acao::AlternarSidebar), ("Configurações", Acao::Configuracoes)] {
+                if item_menu(ui, rotulo, &atalho(a)) {
+                    acoes.push(a);
+                }
+            }
+            ui.separator();
+            if item_menu(ui, "Sair", &atalho(Acao::FecharPrograma)) {
+                acoes.push(Acao::FecharPrograma);
+            }
+        });
+
+        let dica = format!("Barra lateral ({})", atalho(Acao::AlternarSidebar));
+        if icones::botao(ui, Icone::Sidebar, &dica, true, false).clicked() {
+            acoes.push(Acao::AlternarSidebar);
+        }
+    }
+
     fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut acoes: Vec<Acao> = Vec::new();
-        let (pode_voltar, pode_avancar) = (self.historico.pode_voltar(), self.historico.pode_avancar());
         let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), d.pasta(), d.caminho.display().to_string()));
         let cfg = &self.cfg;
         let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
+        let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
         egui::TopBottomPanel::top("topo")
-            .exact_height(46.0)
-            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin::symmetric(8, 0)))
+            .exact_height(ALTURA_TOPO)
+            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin { left: 8, right: 0, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
+                area_de_arrasto(ui, "arrastar_topo");
                 ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-
-                    let id_menu = ui.make_persistent_id("menu");
-                    let aberto = ui.memory(|m| m.is_popup_open(id_menu));
-                    let menu = icones::botao(ui, Icone::Menu, "Menu", true, aberto);
-                    if menu.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(id_menu));
-                    }
-                    egui::popup_below_widget(ui, id_menu, &menu, PopupCloseBehavior::CloseOnClick, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        if item_menu(ui, "Abrir arquivos…", &atalho(Acao::Abrir)) {
-                            acoes.push(Acao::Abrir);
-                        }
-                        if item_menu(ui, "Recarregar", &atalho(Acao::Recarregar)) {
-                            acoes.push(Acao::Recarregar);
-                        }
-                        if item_menu(ui, "Fechar aba", &atalho(Acao::FecharAba)) {
-                            acoes.push(Acao::FecharAba);
-                        }
-                        ui.separator();
-                        if item_menu(ui, "Barra lateral", &atalho(Acao::AlternarSidebar)) {
-                            acoes.push(Acao::AlternarSidebar);
-                        }
-                        if item_menu(ui, "Configurações", &atalho(Acao::Configuracoes)) {
-                            acoes.push(Acao::Configuracoes);
-                        }
-                        ui.separator();
-                        if item_menu(ui, "Sair", &atalho(Acao::FecharPrograma)) {
-                            acoes.push(Acao::FecharPrograma);
-                        }
-                    });
-
-                    let dica_sidebar = format!("Barra lateral ({})", atalho(Acao::AlternarSidebar));
-                    if icones::botao(ui, Icone::Sidebar, &dica_sidebar, true, cfg.sidebar_aberta).clicked() {
-                        acoes.push(Acao::AlternarSidebar);
-                    }
-                    let dica = format!("Voltar ({})", atalho(Acao::Voltar));
-                    if icones::botao(ui, Icone::Voltar, &dica, pode_voltar, false).clicked() {
-                        acoes.push(Acao::Voltar);
-                    }
-                    let dica = format!("Avançar ({})", atalho(Acao::Avancar));
-                    if icones::botao(ui, Icone::Avancar, &dica, pode_avancar, false).clicked() {
-                        acoes.push(Acao::Avancar);
+                    if !cfg.sidebar_aberta {
+                        self.botoes_nav(ui, &mut acoes);
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if icones::botao_janela(ui, Janela::Fechar, ALTURA_TOPO).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        let tipo = if maximizada { Janela::Restaurar } else { Janela::Maximizar };
+                        if icones::botao_janela(ui, tipo, ALTURA_TOPO).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximizada));
+                        }
+                        if icones::botao_janela(ui, Janela::Minimizar, ALTURA_TOPO).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        ui.add_space(10.0);
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         let dica = format!("Configurações ({})", atalho(Acao::Configuracoes));
                         if icones::botao(ui, Icone::Config, &dica, true, self.config_aberta).clicked() {
                             acoes.push(Acao::Configuracoes);
@@ -446,7 +462,8 @@ impl App {
                                 Some((nome, pasta, completo)) => {
                                     ui.add(
                                         egui::Label::new(RichText::new(nome).strong().color(p.texto).size(14.5))
-                                            .wrap_mode(TextWrapMode::Truncate),
+                                            .wrap_mode(TextWrapMode::Truncate)
+                                            .selectable(false),
                                     )
                                     .on_hover_text(completo);
                                     let r = ui
@@ -461,7 +478,7 @@ impl App {
                                     }
                                 }
                                 None => {
-                                    ui.label(RichText::new("Leitor MD").strong().color(p.texto).size(14.5));
+                                    ui.add(egui::Label::new(RichText::new("Leitor MD").strong().color(p.texto).size(14.5)).selectable(false));
                                 }
                             }
                         });
@@ -478,14 +495,23 @@ impl App {
         let mut ativar = None;
         let mut fechar = None;
         let mut abrir = false;
+        let mut acoes: Vec<Acao> = Vec::new();
         let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
             .resizable(true)
             .default_width(250.0)
             .width_range(190.0..=440.0)
-            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 10, right: 10, top: 10, bottom: 10 }))
+            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 10 }))
             .show(ctx, |ui| {
+                // cabeçalho da altura do topo: navegação + área para arrastar a janela
+                let (cab, _) = ui.allocate_exact_size(vec2(ui.available_width(), ALTURA_TOPO), Sense::hover());
+                let arr = ui.interact(cab, ui.id().with("arrastar_sidebar"), Sense::click_and_drag());
+                tratar_arrasto(ui.ctx(), &arr);
+                let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(cab).layout(Layout::left_to_right(Align::Center)));
+                filho.add_space(-2.0);
+                self.botoes_nav(&mut filho, &mut acoes);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
                     ui.label(RichText::new(format!("ABAS  {}", self.docs.len())).size(11.5).color(p.fraco).strong());
@@ -565,6 +591,9 @@ impl App {
 
         if abrir {
             self.dialogo_abrir(ctx);
+        }
+        for a in acoes {
+            self.executar(a, ctx);
         }
         if let Some(i) = ativar {
             self.ativa = i;
@@ -943,13 +972,62 @@ impl eframe::App for App {
         }
 
         let p = Paleta::atual(ctx, &self.cfg);
-        self.topo(ctx, &p);
+        // a sidebar vem antes do topo para ocupar a altura toda da janela
         if self.cfg.sidebar_aberta {
             self.sidebar(ctx, &p);
         }
+        self.topo(ctx, &p);
         self.conteudo(ctx, &p);
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
+        bordas_redimensionar(ctx);
+    }
+}
+
+const ALTURA_TOPO: f32 = 46.0;
+
+/// Arrastar move a janela; clique duplo maximiza/restaura (como numa barra de título).
+fn tratar_arrasto(ctx: &egui::Context, r: &egui::Response) {
+    if r.double_clicked() {
+        let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
+    } else if r.drag_started_by(egui::PointerButton::Primary) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+}
+
+/// Registra o fundo do painel como área de arrasto. Chamada antes dos widgets,
+/// para que botões e textos desenhados depois recebam o clique primeiro.
+fn area_de_arrasto(ui: &mut egui::Ui, id: &str) {
+    let r = ui.interact(ui.max_rect(), ui.id().with(id), Sense::click_and_drag());
+    tratar_arrasto(ui.ctx(), &r);
+}
+
+/// Sem decoração do sistema, as bordas para redimensionar são nossas: perto da borda
+/// mostra o cursor de redimensionar e, ao apertar, pede ao sistema para redimensionar.
+fn bordas_redimensionar(ctx: &egui::Context) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let r = ctx.screen_rect();
+    let m = 5.0;
+    let (e, d, c, b) = (pos.x < r.left() + m, pos.x > r.right() - m, pos.y < r.top() + m, pos.y > r.bottom() - m);
+    let dir = match (e, d, c, b) {
+        (true, _, true, _) => (D::NorthWest, C::ResizeNorthWest),
+        (_, true, true, _) => (D::NorthEast, C::ResizeNorthEast),
+        (true, _, _, true) => (D::SouthWest, C::ResizeSouthWest),
+        (_, true, _, true) => (D::SouthEast, C::ResizeSouthEast),
+        (true, ..) => (D::West, C::ResizeWest),
+        (_, true, ..) => (D::East, C::ResizeEast),
+        (_, _, true, _) => (D::North, C::ResizeNorth),
+        (.., true) => (D::South, C::ResizeSouth),
+        _ => return,
+    };
+    ctx.set_cursor_icon(dir.1);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir.0));
     }
 }
 
@@ -979,7 +1057,9 @@ fn main() -> eframe::Result {
             .with_title("Leitor MD")
             .with_inner_size([1100.0, 760.0])
             .with_min_inner_size([560.0, 360.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_decorations(false) // barra de título própria, desenhada no topo
+            .with_resizable(true),
         ..Default::default()
     };
     eframe::run_native(

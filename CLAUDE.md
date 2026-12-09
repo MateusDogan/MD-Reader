@@ -89,7 +89,8 @@ Interface nova (2026-12-09): verificada por captura de tela nos temas claro e es
 topo, conteúdo); configuração salva e lida entre sessões. 14 testes passam.
 
 A verificar:
-- Janela de configurações (nunca vista na tela), gravação de atalhos, menu ☰, Voltar/Avançar.
+- Janela de configurações (nunca vista na tela), gravação de atalhos, menu ☰, Voltar/Avançar (só atalho Alt+←/→).
+- Janela sem decoração (barra própria): arrastar, clique duplo, redimensionar pelas bordas, minimizar/maximizar.
 - O Ctrl+Tab MRU foi confirmado pelo usuário. Falta confirmar que o Tab não move mais o foco junto,
   além de Ctrl+Shift+Tab, Ctrl+PageUp/PageDown, Ctrl+O e F5.
 - Se a janela vem para a frente quando recebe um arquivo de outra execução.
