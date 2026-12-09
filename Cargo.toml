@@ -22,3 +22,9 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+
+# Cópias locais do egui_commonmark (0.20.0) com ajustes visuais: margem dos blocos de código
+# e linhas nas tabelas. As mudanças estão marcadas com "Leitor MD" em vendor/*/src.
+[patch.crates-io]
+egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
+egui_commonmark = { path = "vendor/egui_commonmark" }

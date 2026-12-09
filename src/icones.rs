@@ -11,11 +11,10 @@ pub enum Icone {
     Recarregar,
     Config,
     Mais,
+    Menos,
     Fechar,
     Documento,
     Buscar,
-    Sumario,
-    Editar,
     Acima,
     Abaixo,
 }
@@ -103,6 +102,9 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
             p.line_segment([em(0.5, 0.12), em(0.5, 0.88)], s);
             p.line_segment([em(0.12, 0.5), em(0.88, 0.5)], s);
         }
+        Icone::Menos => {
+            p.line_segment([em(0.12, 0.5), em(0.88, 0.5)], s);
+        }
         Icone::Fechar => {
             p.line_segment([em(0.2, 0.2), em(0.8, 0.8)], s);
             p.line_segment([em(0.8, 0.2), em(0.2, 0.8)], s);
@@ -110,18 +112,6 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Buscar => {
             p.circle_stroke(em(0.42, 0.42), w * 0.32, s);
             p.line_segment([em(0.66, 0.66), em(0.92, 0.92)], s);
-        }
-        Icone::Sumario => {
-            // linhas recuadas como um índice
-            for (y, x0) in [(0.18, 0.05), (0.42, 0.3), (0.66, 0.3), (0.9, 0.05)] {
-                p.circle_filled(em(x0, y), 1.1, cor);
-                p.line_segment([em(x0 + 0.17, y), em(0.95, y)], s);
-            }
-        }
-        Icone::Editar => {
-            // lápis inclinado
-            p.add(Shape::closed_line(vec![em(0.68, 0.1), em(0.9, 0.32), em(0.36, 0.86), em(0.1, 0.9), em(0.14, 0.64)], s));
-            p.line_segment([em(0.58, 0.2), em(0.8, 0.42)], s);
         }
         Icone::Acima => {
             p.add(Shape::line(vec![em(0.15, 0.68), em(0.5, 0.32), em(0.85, 0.68)], s));

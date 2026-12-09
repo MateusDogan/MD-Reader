@@ -23,9 +23,11 @@ Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 - **Sessão**: reabre as abas da última vez, cada uma na posição de rolagem em que estava.
 - **Recentes** no menu ☰ e na tela inicial; **Abrir no editor** (`Ctrl+E`, editor configurável).
 - Visual em tons quentes, no estilo do app do Claude: barra lateral com as abas na altura
-  toda (pode ser escondida), barra superior própria com menu, nome e caminho do arquivo e
-  os botões da janela.
-- Configurações (engrenagem ou `Ctrl+,`): tema (sistema, claro ou escuro), cor de
+  toda (pode ser escondida), barra superior limpa com o nome e o caminho do arquivo e os
+  botões da janela. As ações ficam no menu ☰ e na engrenagem do pé da barra lateral
+  (tema, tamanho do texto, sumário, configurações).
+- Tabelas com linhas e cabeçalho destacado; blocos de código com margem interna.
+- Configurações (engrenagem no pé da barra lateral ou `Ctrl+,`): tema (sistema, claro ou escuro), cor de
   destaque, tamanho e largura do texto, e **atalhos personalizáveis**. Tudo fica salvo
   entre sessões.
 

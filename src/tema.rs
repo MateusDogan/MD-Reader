@@ -2,7 +2,7 @@
 //! e o estilo do egui (cantos arredondados, espaçamentos e cor de destaque).
 
 use crate::config::Config;
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke, TextStyle, Theme};
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Shadow, Stroke, TextStyle, Theme};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -111,7 +111,8 @@ fn visuais(tema: Theme, p: &Paleta) -> egui::Visuals {
     v.window_shadow = Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(sombra) };
     v.popup_shadow = Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(sombra) };
     v.extreme_bg_color = p.codigo;
-    v.code_bg_color = p.codigo;
+    // Código inline: um tom só um pouco acima do fundo (o `p.codigo` escuro parecia preto no meio do texto).
+    v.code_bg_color = misturar(p.fundo, p.texto, if tema == Theme::Light { 0.065 } else { 0.085 });
     v.faint_bg_color = p.hover;
     v.hyperlink_color = p.destaque;
     v.selection.bg_fill = misturar(p.fundo, p.destaque, 0.35);
@@ -167,13 +168,15 @@ pub fn carregar_fontes(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     ];
     let mut fontes = FontDefinitions::default();
-    let mut instalar = |nome: &str, caminhos: &[&str], familia: FontFamily| {
+    let mut instalar = |nome: &str, caminhos: &[&str], familia: FontFamily, tweak: FontTweak| {
         if let Some(bytes) = caminhos.iter().find_map(|c| std::fs::read(c).ok()) {
-            fontes.font_data.insert(nome.to_owned(), Arc::new(FontData::from_owned(bytes)));
+            fontes.font_data.insert(nome.to_owned(), Arc::new(FontData::from_owned(bytes).tweak(tweak)));
             fontes.families.entry(familia).or_default().insert(0, nome.to_owned());
         }
     };
-    instalar("sistema", &proporcionais, FontFamily::Proportional);
-    instalar("sistema_mono", &mono, FontFamily::Monospace);
+    instalar("sistema", &proporcionais, FontFamily::Proportional, FontTweak::default());
+    // O egui centraliza fontes diferentes na mesma linha; como a mono tem proporções diferentes
+    // da proporcional, o código inline ficava acima da linha de base do texto. Desce a mono.
+    instalar("sistema_mono", &mono, FontFamily::Monospace, FontTweak { baseline_offset_factor: 0.11, ..Default::default() });
     ctx.set_fonts(fontes);
 }

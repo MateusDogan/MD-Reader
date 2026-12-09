@@ -32,6 +32,11 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
   link por referência são repetidas no fim de cada seção.
 - `src/sintaxe.rs`: temas .tmTheme gerados com as cores da paleta; troca ` ```rust ` por ` ```rs `
   (o egui_commonmark procura a sintaxe pela extensão).
+- `vendor/egui_commonmark` e `vendor/egui_commonmark_backend`: cópias locais da 0.20.0, ligadas por
+  `[patch.crates-io]` no Cargo.toml. Mudanças marcadas com "Leitor MD": margem interna dos blocos
+  de código (o fundo é pintado em `response.rect + margem`, porque a resposta do TextEdit cobre só
+  o texto) e tabela com linhas entre colunas/linhas, cabeçalho com fundo e células com altura mínima
+  de uma linha de texto. Ao atualizar o egui_commonmark, refazer essas mudanças.
 - `src/historico.rs`: histórico de abas para Voltar/Avançar (como num navegador).
 - `src/tema.rs`: paletas clara/escura em tons quentes (inspiradas no app do Claude), estilo do
   egui e fontes do sistema (Segoe UI/Cascadia no Windows; Inter/Noto/DejaVu no Linux).
@@ -93,6 +98,14 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
   por isso o clique é lido logo depois de cada seção.
 - **Imagens**: `default_implicit_uri_scheme` recebe `file:///<pasta do arquivo>/`, e as features
   `load-images` + `svg` instalam os carregadores (o SVG não desenha texto, pois não carrega fontes).
+- **Código inline desalinhado**: o egui centraliza fontes diferentes na mesma linha
+  (`override_text_valign = Center`), e a Cascadia Mono tem proporções diferentes da Segoe UI, então o
+  código ficava ~1,5 px acima da linha de base. Corrigido com `FontTweak { baseline_offset_factor: 0.11 }`
+  na fonte mono (medido por captura com recorte ampliado). O fundo do código inline é um tom só um
+  pouco acima do fundo da página (antes era quase preto).
+- **Interface**: o topo tem só nome/caminho do arquivo e os botões da janela. Ações ficam no menu ☰
+  (abrir, recentes, recarregar, editor, busca, vista) e na engrenagem do pé da barra lateral
+  (configurações, atalhos, tema, tamanho do texto, sumário, barra lateral).
 - **Sessão** salva na chave `"sessao"` do `app.ron` (caminhos e rolagem). A rolagem do egui
   também é persistida por `id_salt` (o caminho do arquivo).
 - **Zoom**: `zoom_with_keyboard` do egui desligado; Ctrl+= / Ctrl+- mudam só o `tamanho_texto`.

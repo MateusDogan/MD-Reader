@@ -643,11 +643,77 @@ impl App {
         }
     }
 
+    /// Menu da engrenagem (pé da barra lateral): configurações, tema, tamanho do texto e vista.
+    fn menu_opcoes(&self, ui: &mut Ui, p: &Paleta, acoes: &mut Vec<Acao>, tema: &mut Option<Tema>, atalhos: &mut bool) {
+        let ctx = ui.ctx().clone();
+        let atalho = |a: Acao| ctx.format_shortcut(&self.cfg.atalho(a));
+        ui.set_min_width(250.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let fechar = |ui: &mut Ui| ui.memory_mut(|m| m.close_popup());
+        if item_menu(ui, "Configurações…", &atalho(Acao::Configuracoes)) {
+            acoes.push(Acao::Configuracoes);
+            fechar(ui);
+        }
+        if item_menu(ui, "Atalhos de teclado…", "") {
+            *atalhos = true;
+            fechar(ui);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new("Tema").color(p.texto));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (t, nome) in [(Tema::Escuro, "Escuro"), (Tema::Claro, "Claro"), (Tema::Sistema, "Sistema")] {
+                    let sel = self.cfg.tema == t;
+                    let texto = RichText::new(nome).size(12.5).color(if sel { p.texto } else { p.fraco });
+                    if ui.add(egui::Button::new(texto).selected(sel).min_size(vec2(0.0, 24.0))).clicked() {
+                        *tema = Some(t);
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new("Texto").color(p.texto));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let dica = format!("Aumentar ({})", atalho(Acao::ZoomMais));
+                if icones::botao(ui, Icone::Mais, &dica, true, false).clicked() {
+                    acoes.push(Acao::ZoomMais);
+                }
+                let r = ui
+                    .add(
+                        egui::Label::new(RichText::new(format!("{} px", self.cfg.tamanho_texto)).size(12.5).color(p.texto))
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text(format!("Tamanho padrão ({})", atalho(Acao::ZoomPadrao)));
+                if r.clicked() {
+                    acoes.push(Acao::ZoomPadrao);
+                }
+                let dica = format!("Diminuir ({})", atalho(Acao::ZoomMenos));
+                if icones::botao(ui, Icone::Menos, &dica, true, false).clicked() {
+                    acoes.push(Acao::ZoomMenos);
+                }
+            });
+        });
+        ui.separator();
+        if item_menu(ui, "Sumário", &atalho(Acao::AlternarSumario)) {
+            acoes.push(Acao::AlternarSumario);
+            fechar(ui);
+        }
+        if item_menu(ui, "Barra lateral", &atalho(Acao::AlternarSidebar)) {
+            acoes.push(Acao::AlternarSidebar);
+            fechar(ui);
+        }
+    }
+
     fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut acoes: Vec<Acao> = Vec::new();
         let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), trilha(&d.caminho), d.caminho.display().to_string()));
         let cfg = &self.cfg;
-        let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
         let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
         egui::TopBottomPanel::top("topo")
@@ -671,28 +737,6 @@ impl App {
                         }
                         if icones::botao_janela(ui, Janela::Minimizar, ALTURA_TOPO).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                        ui.add_space(10.0);
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let dica = format!("Configurações ({})", atalho(Acao::Configuracoes));
-                        if icones::botao(ui, Icone::Config, &dica, true, self.config_aberta).clicked() {
-                            acoes.push(Acao::Configuracoes);
-                        }
-                        let dica = format!("Recarregar ({})", atalho(Acao::Recarregar));
-                        if icones::botao(ui, Icone::Recarregar, &dica, doc.is_some(), false).clicked() {
-                            acoes.push(Acao::Recarregar);
-                        }
-                        let dica = format!("Abrir no editor ({})", atalho(Acao::AbrirNoEditor));
-                        if icones::botao(ui, Icone::Editar, &dica, doc.is_some(), false).clicked() {
-                            acoes.push(Acao::AbrirNoEditor);
-                        }
-                        let dica = format!("Sumário ({})", atalho(Acao::AlternarSumario));
-                        if icones::botao(ui, Icone::Sumario, &dica, doc.is_some(), cfg.sumario_aberto && doc.is_some()).clicked() {
-                            acoes.push(Acao::AlternarSumario);
-                        }
-                        let dica = format!("Buscar ({})", atalho(Acao::Buscar));
-                        if icones::botao(ui, Icone::Buscar, &dica, doc.is_some(), self.busca.is_some()).clicked() {
-                            acoes.push(Acao::Buscar);
                         }
                         ui.add_space(12.0);
 
@@ -738,6 +782,8 @@ impl App {
         let mut abrir = false;
         let mut acoes: Vec<Acao> = Vec::new();
         let mut mover = None;
+        let mut tema_novo = None;
+        let mut abrir_atalhos = false;
         let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
@@ -754,6 +800,37 @@ impl App {
                 let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(cab).layout(Layout::left_to_right(Align::Center)));
                 filho.add_space(-2.0);
                 self.botoes_nav(&mut filho, &mut acoes);
+
+                // pé da barra: nome do programa e a engrenagem com as opções
+                egui::TopBottomPanel::bottom("pe_sidebar")
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().inner_margin(Margin { left: 0, right: 0, top: 6, bottom: 0 }))
+                    .show_inside(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(34.0);
+                            ui.add_space(10.0);
+                            let r = ui.allocate_exact_size(vec2(13.0, 15.0), Sense::hover()).0;
+                            icones::desenhar(ui.painter(), r, Icone::Documento, p.destaque);
+                            ui.add_space(6.0);
+                            ui.add(egui::Label::new(RichText::new("Leitor MD").size(14.0).color(p.texto)).selectable(false));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let id = ui.make_persistent_id("menu_opcoes");
+                                let aberto = ui.memory(|m| m.is_popup_open(id));
+                                let eng = icones::botao(ui, Icone::Config, "Configurações e opções", true, aberto);
+                                if eng.clicked() {
+                                    ui.memory_mut(|m| m.toggle_popup(id));
+                                }
+                                egui::popup_above_or_below_widget(
+                                    ui,
+                                    id,
+                                    &eng,
+                                    egui::AboveOrBelow::Above,
+                                    PopupCloseBehavior::CloseOnClickOutside,
+                                    |ui| self.menu_opcoes(ui, p, &mut acoes, &mut tema_novo, &mut abrir_atalhos),
+                                );
+                            });
+                        });
+                    });
                 ui.add_space(6.0);
                 if botao_lista(ui, p, Icone::Mais, "Abrir arquivo").on_hover_text(&dica_abrir).clicked() {
                     abrir = true;
@@ -875,6 +952,13 @@ impl App {
         if let Some((de, para)) = mover {
             self.arrasto = None;
             self.mover_aba(de, para);
+        }
+        if let Some(t) = tema_novo {
+            self.cfg.tema = t;
+        }
+        if abrir_atalhos {
+            self.aba_config = AbaConfig::Atalhos;
+            self.config_aberta = true;
         }
     }
 
