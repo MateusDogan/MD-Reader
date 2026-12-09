@@ -1,35 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="fundo" x1="0" y1="0" x2="0.35" y2="1">
-      <stop offset="0" stop-color="#EC9473"/>
-      <stop offset="1" stop-color="#C85B3B"/>
-    </linearGradient>
-    <linearGradient id="brilho" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="folha" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFEFB"/>
-      <stop offset="1" stop-color="#F3EDE4"/>
-    </linearGradient>
-  </defs>
-
-  <!-- fundo arredondado, com um brilho suave no alto -->
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#fundo)"/>
-  <path d="M66 8h124a58 58 0 0 1 58 58v6C200 112 56 112 8 72v-6A58 58 0 0 1 66 8z" fill="url(#brilho)"/>
-
-  <!-- sombra e folha com a dobra no canto -->
-  <path d="M78 54h72l46 46v118a12 12 0 0 1-12 12H78a12 12 0 0 1-12-12V66a12 12 0 0 1 12-12z" fill="#7A2D16" opacity="0.22" transform="translate(0 7)"/>
-  <path d="M78 46h72l46 46v118a12 12 0 0 1-12 12H78a12 12 0 0 1-12-12V58a12 12 0 0 1 12-12z" fill="url(#folha)"/>
-  <path d="M150 46v34a12 12 0 0 0 12 12h34z" fill="#EBC6B5"/>
-
-  <!-- texto da página: título e duas linhas -->
-  <rect x="86" y="96" width="62" height="14" rx="7" fill="#C85B3B"/>
-  <rect x="86" y="122" width="84" height="9" rx="4.5" fill="#E3A58C"/>
-  <rect x="86" y="140" width="64" height="9" rx="4.5" fill="#E3A58C"/>
-
-  <!-- selo "M↓" do Markdown -->
-  <rect x="86" y="162" width="92" height="40" rx="11" fill="#2E2622"/>
-  <path d="M98 192v-20l12.5 13.5L123 172v20" fill="none" stroke="#FAF9F5" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M154 172v19M143.5 181.5L154 192l10.5-10.5" fill="none" stroke="#FAF9F5" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="256" height="256" rx="56" fill="#F74C00"/>
+  <rect x="68" y="44" width="120" height="168" rx="14" fill="#FFFFFF"/>
+  <g fill="#F74C00">
+    <rect x="88" y="72" width="56" height="16" rx="8"/>
+    <rect x="88" y="110" width="80" height="10" rx="5"/>
+    <rect x="88" y="136" width="80" height="10" rx="5"/>
+    <rect x="88" y="162" width="52" height="10" rx="5"/>
+  </g>
 </svg>
