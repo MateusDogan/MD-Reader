@@ -23,6 +23,8 @@ use std::{
 };
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+/// Commit de onde este executável foi compilado (`+` = com mudanças não commitadas).
+pub const COMPILACAO: &str = env!("LEITOR_COMPILACAO");
 /// Endereço do repositório (campo `repository` do Cargo.toml).
 pub const REPOSITORIO: &str = env!("CARGO_PKG_REPOSITORY");
 /// Ícone do programa: atalho do Linux e ícone da janela.
@@ -74,7 +76,7 @@ pub fn executar(c: Comando) -> i32 {
         Comando::Instalar => instalar(),
         Comando::Desinstalar => desinstalar(),
         Comando::Atualizar => atualizar(),
-        Comando::Versao => Ok(format!("Leitor MD {VERSAO}")),
+        Comando::Versao => Ok(format!("Leitor MD {VERSAO} (compilação {COMPILACAO})")),
         Comando::Ajuda => Ok(AJUDA.to_owned()),
     };
     match resultado {

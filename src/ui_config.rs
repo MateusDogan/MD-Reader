@@ -76,7 +76,7 @@ impl App {
                     );
                     ui.add_space(8.0);
                     ui.label(RichText::new("Leitor MD").size(22.0).strong().color(p.texto));
-                    ui.label(RichText::new(format!("Versão {}", instalador::VERSAO)).color(p.fraco));
+                    ui.label(RichText::new(format!("Versão {} · compilação {}", instalador::VERSAO, instalador::COMPILACAO)).color(p.fraco));
                     ui.add_space(10.0);
                     ui.label(RichText::new("Leitor de Markdown leve e nativo para Windows e Linux.").color(p.texto));
                     ui.add_space(8.0);
