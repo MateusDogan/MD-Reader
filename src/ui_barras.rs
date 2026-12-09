@@ -416,7 +416,7 @@ impl App {
                                         .on_hover_text(completo);
                                     if r.clicked() {
                                         ctx.copy_text(completo.clone());
-                                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("caminho_copiado"), ctx.input(|i| i.time)));
+                                        ctx.data_mut(|d| d.insert_temp(id_copia, agora));
                                     }
                                     for (texto, dica) in &etiquetas {
                                         let g = texto_cortado(ui, texto, FontId::proportional(11.0), p.fraco, 200.0);
