@@ -207,7 +207,12 @@ Num repositório privado, os minutos de Actions saem da cota da conta (no plano 
 
 | Caminho | Conteúdo |
 |---|---|
-| `src/main.rs` | App, abas, atalhos e interface (topo, barra lateral, conteúdo, Ctrl+Tab, modo foco, configurações) |
+| `src/main.rs` | Estado do app, abas, busca, `update` e `main` |
+| `src/documento.rs` | Um arquivo aberto: leitura, recarga ao salvar, nomes |
+| `src/atalhos.rs` | Ações, atalhos de teclado, gravação de atalhos e teclas de leitura |
+| `src/ui_barras.rs` | Topo, barra lateral, abas, menu ☰, modo foco e bordas da janela |
+| `src/ui_conteudo.rs` | Texto do documento, busca, sumário e painel do Ctrl+Tab |
+| `src/ui_config.rs` | Janelas de Configurações e Sobre |
 | `src/config.rs` | Configuração salva e ações com atalho |
 | `src/markdown.rs` | Análise do Markdown: front-matter, seções, títulos, links internos e busca |
 | `src/tema.rs` | Paletas clara e escura, estilo do egui e fontes do sistema |

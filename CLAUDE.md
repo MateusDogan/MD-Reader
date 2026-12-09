@@ -23,7 +23,9 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 
 ## Estrutura
 
-- `src/main.rs`: app, documentos (abas), atalhos e interface (topo, sidebar, conteúdo,
+- `src/main.rs`: estado do app, abas, busca, `update` e `main`. O resto do app está dividido em
+  `documento.rs`, `atalhos.rs`, `ui_barras.rs`, `ui_conteudo.rs` e `ui_config.rs` (todos com
+  `impl App` e `use super::*`). Antes da divisão ele fazia tudo: app, documentos, atalhos e interface (topo, sidebar, conteúdo,
   painel do Ctrl+Tab, modo foco e janela de configurações em `egui::Modal`).
 - `src/config.rs`: `Config` (tema, cor de destaque, tamanho/largura do texto, sidebar, atalhos,
   modo foco em tela cheia, Ctrl+W na última aba) e `Acao` (ações com atalho configurável e seus
