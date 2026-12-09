@@ -199,3 +199,28 @@ Pendências: todas estão nas issues do GitHub (tabela "Pendências" no README).
   UTF-8, desempenho em documentos grandes, ícone no `.exe` e tela Sobre.
 - #12 (P4): Debian de verdade, Wayland, job da CI em `debian:12` e pacote `.deb`.
 - Licença: MIT (arquivo `LICENSE`), escolhida pelo usuário em 2026-12-09. O repositório pode ficar público.
+
+## Retomar na próxima sessão (2026-12-09, limite de uso atingido)
+
+Feito e commitado (não verificado na CI ainda; 38 testes passam no Windows, Linux só compila):
+- #21 arquivos fora do UTF-8 (`src/codificacao.rs`, etiqueta no topo; `exemplos/windows-1252.md`).
+- #23 ícone no `.exe` (`build.rs` + `assets/leitor-md.ico`, regerar com `cargo test gerar_ico -- --ignored`)
+  e janela "Sobre" (F1, menu ☰ e engrenagem).
+- #19 Windows 11: cantos arredondados, sombra e Snap Layouts (`src/janela_windows.rs`, subclass da
+  janela respondendo `HTMAXBUTTON`). Verificado por mensagens (hit-test, maximizar/restaurar); falta ver
+  o menu do Snap Layouts com o mouse de verdade.
+- #20 busca com opções (Aa, palavra inteira, regex) e destaque em linhas com código/links/HTML.
+- #22 só desenha seções perto da tela (quadro de 39 ms para 3,6 ms num arquivo de 8 mil linhas).
+- Melhorias: alertas do GitHub (`> [!NOTE]`, também em português), `Ctrl+U` (ver Markdown), botão "#"
+  que copia o link do título, teclas de leitura (j/k, Espaço, PageUp/Down, g/G, Home/End),
+  passo `tecla:` no modo de teste.
+
+Falta:
+1. **#26 continua aberta**: medido, o código inline fica ~1 px acima do texto (2 px com texto maior);
+   a altura-x da fonte mono a 90% é menor. Um ajuste de arredondamento não mudou nada e foi desfeito.
+2. **#18**: usar o modo de teste (`tecla:`, `clicar:`) para conferir configurações, gravação de atalhos,
+   menu ☰ e Voltar/Avançar; o resto (borda, tela cheia, janela vindo para a frente) só com mouse real.
+3. **README**: documentar os recursos novos acima (atalhos F1, Ctrl+U, j/k…, busca com opções, alertas,
+   Sobre, UTF-8) e atualizar a tabela de Pendências; o README ainda lista #19–#23 como abertas.
+4. Fechar no GitHub as issues #19–#23 (e #26 só se resolvida) e ver a CI do commit.
+5. Opcional: novas issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status, mais temas).

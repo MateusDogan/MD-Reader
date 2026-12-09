@@ -12,8 +12,9 @@
 //! não põe a janela em tela cheia.
 //!
 //! Passos: `acao:<Acao>` (nome como em `config::Acao`), `busca:<texto>`, `mover:x,y`,
-//! `apertar`, `soltar`, `clicar:x,y`, `rolar:<pontos>` (positivo desce o texto) e
-//! `esperar:<segundos>`.
+//! `apertar`, `soltar`, `clicar:x,y`, `rolar:<pontos>` (positivo desce o texto),
+//! `tecla:<atalho>` (como `tecla:j`, `tecla:Shift+G`, `tecla:Ctrl+U`; só na entrada do leitor)
+//! e `esperar:<segundos>`.
 
 use eframe::egui::{self, pos2, Pos2};
 use std::{collections::VecDeque, path::PathBuf};
@@ -34,6 +35,8 @@ pub enum Passo {
     Soltar,
     /// Rolar o conteúdo sob o mouse (pontos; positivo desce no documento).
     Rolar(f32),
+    /// Apertar e soltar uma tecla (com modificadores), só dentro do leitor.
+    Tecla(egui::Modifiers, egui::Key),
     Esperar(f64),
 }
 
@@ -69,12 +72,36 @@ pub fn ler_passos(texto: &str) -> Result<Vec<Passo>, String> {
                 let (x, y) = ponto(arg)?;
                 passos.extend([Passo::Mover(x, y), Passo::Apertar, Passo::Soltar]);
             }
+            "tecla" => {
+                let (m, k) = atalho(arg).ok_or(format!("tecla inválida em \"{item}\""))?;
+                passos.push(Passo::Tecla(m, k));
+            }
             "rolar" => passos.push(Passo::Rolar(arg.parse().map_err(|_| format!("valor inválido em \"{item}\""))?)),
             "esperar" => passos.push(Passo::Esperar(arg.parse().map_err(|_| format!("tempo inválido em \"{item}\""))?)),
             _ => return Err(format!("passo desconhecido: \"{item}\"")),
         }
     }
     Ok(passos)
+}
+
+/// `Ctrl+Shift+G` → (modificadores, tecla). Letras sozinhas valem minúsculas ou maiúsculas.
+fn atalho(texto: &str) -> Option<(egui::Modifiers, egui::Key)> {
+    let mut m = egui::Modifiers::NONE;
+    let partes: Vec<&str> = texto.split('+').map(str::trim).collect();
+    let (tecla, mods) = partes.split_last()?;
+    for p in mods {
+        match p.to_ascii_lowercase().as_str() {
+            "ctrl" => {
+                m.ctrl = true;
+                m.command = true;
+            }
+            "shift" => m.shift = true,
+            "alt" => m.alt = true,
+            _ => return None,
+        }
+    }
+    let k = egui::Key::from_name(tecla).or_else(|| egui::Key::from_name(&tecla.to_uppercase()))?;
+    Some((m, k))
 }
 
 impl Roteiro {
@@ -134,6 +161,12 @@ impl Roteiro {
                 });
                 None
             }
+            Passo::Tecla(modifiers, key) => {
+                for pressed in [true, false] {
+                    self.eventos.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+                }
+                None
+            }
             Passo::Esperar(s) => {
                 self.proximo_em = agora + s;
                 None
@@ -191,6 +224,11 @@ mod testes {
                 Passo::Esperar(0.5),
             ]
         );
+        let t = ler_passos("tecla:j; tecla:Shift+G; tecla:Ctrl+U").unwrap();
+        assert_eq!(t[0], Passo::Tecla(egui::Modifiers::NONE, egui::Key::J));
+        assert_eq!(t[1], Passo::Tecla(egui::Modifiers::SHIFT, egui::Key::G));
+        assert!(matches!(t[2], Passo::Tecla(m, egui::Key::U) if m.command));
+        assert!(ler_passos("tecla:Hiper+X").is_err());
         assert!(ler_passos("voar:1").is_err());
         assert!(ler_passos("clicar:1").is_err());
     }

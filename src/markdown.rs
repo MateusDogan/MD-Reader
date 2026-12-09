@@ -208,7 +208,9 @@ pub fn analisar(texto: &str) -> Analise {
         .into_iter()
         .filter_map(|(ini, titulo)| {
             let secao = inicios.iter().rposition(|&s| s <= ini)?;
-            let antes = corpo[inicios[secao]..ini].lines().count();
+            // Só linhas em branco antes do título: ele está no topo da seção.
+            let trecho = &corpo[inicios[secao]..ini];
+            let antes = if trecho.trim().is_empty() { 0 } else { trecho.lines().count() };
             let fracao = antes as f32 / secoes[secao].linhas as f32;
             Some(Marco { titulo, secao, fracao })
         })
@@ -217,17 +219,42 @@ pub fn analisar(texto: &str) -> Analise {
     Analise { metadados, secoes, titulos: marcos, links_internos }
 }
 
-/// Procura `consulta` (sem diferenciar maiúsculas) em todas as seções.
-pub fn buscar(secoes: &[Secao], consulta: &str) -> Vec<Ocorrencia> {
-    let q = consulta.to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
+/// O que procurar e como (opções da barra de busca).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Consulta {
+    pub texto: String,
+    /// Diferenciar maiúsculas de minúsculas.
+    pub maiusculas: bool,
+    /// Só palavras inteiras.
+    pub palavra: bool,
+    /// `texto` é uma expressão regular.
+    pub regex: bool,
+}
+
+impl Consulta {
+    /// Expressão que acha as ocorrências. `Ok(None)`: consulta vazia; `Err`: expressão inválida.
+    pub fn padrao(&self) -> Result<Option<regex::Regex>, String> {
+        if self.texto.is_empty() {
+            return Ok(None);
+        }
+        let mut p = if self.regex { self.texto.clone() } else { regex::escape(&self.texto) };
+        if self.palavra {
+            p = format!(r"\b(?:{p})\b");
+        }
+        regex::RegexBuilder::new(&p)
+            .case_insensitive(!self.maiusculas)
+            .build()
+            .map(Some)
+            .map_err(|_| "expressão inválida".to_owned())
     }
+}
+
+/// Procura o padrão em todas as seções (inclusive dentro de código).
+pub fn buscar(secoes: &[Secao], padrao: &regex::Regex) -> Vec<Ocorrencia> {
     let mut achadas = Vec::new();
     for (i, s) in secoes.iter().enumerate() {
         for (n, linha) in s.original.lines().enumerate() {
-            let l = linha.to_lowercase();
-            let vezes = l.matches(&q).count();
+            let vezes = padrao.find_iter(linha).filter(|m| !m.is_empty()).count();
             for _ in 0..vezes {
                 achadas.push(Ocorrencia { secao: i, fracao: n as f32 / s.linhas as f32 });
             }
@@ -236,14 +263,116 @@ pub fn buscar(secoes: &[Secao], consulta: &str) -> Vec<Ocorrencia> {
     achadas
 }
 
-/// Marca as ocorrências como `código` para aparecerem destacadas (o fundo do código
-/// fica na cor de destaque durante a busca). Linhas onde isso quebraria o Markdown
-/// (blocos de código, código inline, links, HTML) ficam como estão.
-pub fn destacar(texto: &str, consulta: &str) -> String {
-    let q = consulta.to_lowercase();
-    if q.is_empty() || q.contains('`') {
-        return texto.to_owned();
+/// Trechos da linha que não podem receber marcação: código inline, destino de links,
+/// rótulos de referência e notas, HTML e o começo da linha (marcadores de lista, título,
+/// citação e tarefa).
+fn trechos_protegidos(linha: &str) -> Vec<(usize, usize)> {
+    let b = linha.as_bytes();
+    let mut p = Vec::new();
+
+    // Marcadores no começo: espaços, `>`, `#`, `-`/`*`/`+`, `1.`/`1)` e `[ ]`/`[x]`.
+    let mut i = 0;
+    loop {
+        let antes = i;
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'>') {
+            i += 1;
+        }
+        let ini = i;
+        while i < b.len() && (b[i] == b'#' || b[i].is_ascii_digit()) {
+            i += 1;
+        }
+        if i < b.len() && i > ini && (b[i] == b'.' || b[i] == b')') && b[ini].is_ascii_digit() {
+            i += 1;
+        }
+        if i < b.len() && i == ini && matches!(b[i], b'-' | b'*' | b'+') && b.get(i + 1) == Some(&b' ') {
+            i += 1;
+        }
+        if linha[i..].starts_with("[ ]") || linha[i..].starts_with("[x]") || linha[i..].starts_with("[X]") {
+            i += 3;
+        }
+        if i == antes {
+            break;
+        }
     }
+    if i > 0 {
+        p.push((0, i));
+    }
+
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                // código inline: uma sequência de N crases até a próxima de N crases
+                let ini = i;
+                while i < b.len() && b[i] == b'`' {
+                    i += 1;
+                }
+                let n = i - ini;
+                let mut fim = None;
+                let mut j = i;
+                while j < b.len() {
+                    if b[j] == b'`' {
+                        let k = j;
+                        while j < b.len() && b[j] == b'`' {
+                            j += 1;
+                        }
+                        if j - k == n {
+                            fim = Some(j);
+                            break;
+                        }
+                    } else {
+                        j += 1;
+                    }
+                }
+                let fim = fim.unwrap_or(b.len()); // sem fechamento: protege o resto da linha
+                p.push((ini, fim));
+                i = fim;
+            }
+            b'<' => {
+                // HTML ou link automático: até o `>`
+                let fim = linha[i..].find('>').map_or(b.len(), |f| i + f + 1);
+                p.push((i, fim));
+                i = fim;
+            }
+            b']' if matches!(b.get(i + 1), Some(b'(') | Some(b'[')) => {
+                // destino `](url)` ou rótulo `][ref]`
+                let (abre, fecha) = if b[i + 1] == b'(' { (b'(', b')') } else { (b'[', b']') };
+                let mut nivel = 0;
+                let mut j = i + 1;
+                let mut fim = b.len();
+                while j < b.len() {
+                    if b[j] == abre {
+                        nivel += 1;
+                    } else if b[j] == fecha {
+                        nivel -= 1;
+                        if nivel == 0 {
+                            fim = j + 1;
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                p.push((i, fim));
+                i = fim;
+            }
+            b'[' if b.get(i + 1) == Some(&b'^') => {
+                // nota de rodapé `[^1]`
+                let fim = linha[i..].find(']').map_or(b.len(), |f| i + f + 1);
+                p.push((i, fim));
+                i = fim;
+            }
+            _ => i += 1,
+        }
+    }
+    p
+}
+
+/// Marca as ocorrências como `código` para aparecerem destacadas (o fundo do código
+/// fica na cor de destaque durante a busca). Só marca o que está em texto comum: dentro de
+/// blocos de código, código inline, destinos de links e HTML a ocorrência fica sem marca
+/// (é contada e a seção ganha a barra lateral), para não quebrar o Markdown.
+pub fn destacar(texto: &str, padrao: &regex::Regex) -> String {
     let mut saida = String::with_capacity(texto.len() + 32);
     let mut em_bloco = false;
     for linha in texto.split_inclusive('\n') {
@@ -254,28 +383,61 @@ pub fn destacar(texto: &str, consulta: &str) -> String {
             continue;
         }
         let recuo = linha.len() - t.len();
-        let arriscada = em_bloco
-            || recuo >= 4
-            || linha.contains('`')
-            || linha.contains("](")
-            || linha.contains('<')
-            || definicao_de_referencia(linha);
-        let minusc = linha.to_lowercase();
-        if arriscada || minusc.len() != linha.len() || !minusc.contains(&q) {
+        // Sem letras nem números: separador de tabela, linha horizontal, sublinhado de título.
+        let sem_texto = !linha.chars().any(char::is_alphanumeric);
+        if em_bloco || recuo >= 4 || sem_texto || definicao_de_referencia(linha) {
             saida.push_str(linha);
             continue;
         }
+        let protegidos = trechos_protegidos(linha);
         let mut ultimo = 0;
-        for (ini, _) in minusc.match_indices(&q) {
+        for m in padrao.find_iter(linha) {
+            let (ini, fim) = (m.start(), m.end());
+            let livre = !m.is_empty()
+                && !protegidos.iter().any(|&(a, b)| ini < b && fim > a)
+                && !m.as_str().contains(['`', '*', '_', '[', ']', '\\', '~', '|', '<', '>', '\n', '\r'])
+                && !linha[..ini].ends_with('\\');
+            if !livre {
+                continue;
+            }
             saida.push_str(&linha[ultimo..ini]);
             saida.push('`');
-            saida.push_str(&linha[ini..ini + q.len()]);
+            saida.push_str(m.as_str());
             saida.push('`');
-            ultimo = ini + q.len();
+            ultimo = fim;
         }
         saida.push_str(&linha[ultimo..]);
     }
     saida
+}
+
+/// Alertas do GitHub (`> [!NOTE]`, `> [!TIP]`…) com nomes em português e as cores do GitHub
+/// para o tema claro ou escuro. Aceita também os nomes em português (`> [!NOTA]`, `> [!DICA]`…).
+pub fn alertas(escuro: bool) -> egui_commonmark::AlertBundle {
+    use eframe::egui::Color32;
+    let cor = |claro: u32, esc: u32| {
+        let c = if escuro { esc } else { claro };
+        Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    };
+    let tipos = [
+        (["NOTE", "NOTA"], "Nota", '❕', cor(0x0969DA, 0x4493F8)),
+        (["TIP", "DICA"], "Dica", '💡', cor(0x1A7F37, 0x3FB950)),
+        (["IMPORTANT", "IMPORTANTE"], "Importante", '💬', cor(0x8250DF, 0xAB7DF8)),
+        (["WARNING", "AVISO"], "Atenção", '⚠', cor(0x9A6700, 0xD29922)),
+        (["CAUTION", "CUIDADO"], "Cuidado", '🔴', cor(0xCF222E, 0xF85149)),
+    ];
+    let lista = tipos
+        .into_iter()
+        .flat_map(|(ids, nome, icone, accent_color)| {
+            ids.map(|id| egui_commonmark::Alert {
+                accent_color,
+                icon: icone,
+                identifier: id.to_owned(),
+                identifier_rendered: nome.to_owned(),
+            })
+        })
+        .collect();
+    egui_commonmark::AlertBundle::from_alerts(lista)
 }
 
 /// Decodifica `%20` e afins em links (`meu%20arquivo.md`).
@@ -353,12 +515,45 @@ mod testes {
         assert!(a.secoes[0].texto.contains("[r]: https://e.com"));
     }
 
+    fn re(texto: &str) -> regex::Regex {
+        Consulta { texto: texto.to_owned(), ..Default::default() }.padrao().unwrap().unwrap()
+    }
+
     #[test]
     fn busca_e_destaque() {
         let a = analisar("# Rust\nrust é bom\n# Outro\nnada\n");
-        assert_eq!(buscar(&a.secoes, "RUST").len(), 2);
-        assert_eq!(destacar("Rust e rust\n", "rust"), "`Rust` e `rust`\n");
-        assert_eq!(destacar("ver [rust](x)\n", "rust"), "ver [rust](x)\n");
-        assert_eq!(destacar("```\nrust\n```\n", "rust"), "```\nrust\n```\n");
+        assert_eq!(buscar(&a.secoes, &re("RUST")).len(), 2);
+        assert_eq!(destacar("Rust e rust\n", &re("rust")), "`Rust` e `rust`\n");
+        assert_eq!(destacar("```\nrust\n```\n", &re("rust")), "```\nrust\n```\n");
+    }
+
+    #[test]
+    fn destaque_em_linhas_com_codigo_e_links() {
+        // texto do link e texto comum são marcados; destino, código e HTML não
+        assert_eq!(destacar("ver [rust](rust.md) e rust\n", &re("rust")), "ver [`rust`](rust.md) e `rust`\n");
+        assert_eq!(destacar("use `rust` com rust\n", &re("rust")), "use `rust` com `rust`\n");
+        assert_eq!(destacar("<b>rust</b> rust\n", &re("rust")), "<b>`rust`</b> `rust`\n");
+        assert_eq!(destacar("nota[^rust] rust\n", &re("rust")), "nota[^rust] `rust`\n");
+        // marcadores do começo da linha ficam de fora
+        assert_eq!(destacar("- [x] item\n", &re("x")), "- [x] item\n");
+        assert_eq!(destacar("## Item 2\n", &re("#")), "## Item 2\n");
+        // separador de tabela não é tocado
+        assert_eq!(destacar("|---|---|\n", &re("-")), "|---|---|\n");
+        // ocorrência que cruza a marcação de ênfase não é marcada
+        assert_eq!(destacar("**ru**st\n", &re("ru**st")), "**ru**st\n");
+    }
+
+    #[test]
+    fn opcoes_da_busca() {
+        let c = |texto: &str, maiusculas, palavra, regex| Consulta { texto: texto.to_owned(), maiusculas, palavra, regex };
+        let n = |c: Consulta, t: &str| c.padrao().unwrap().unwrap().find_iter(t).count();
+        assert_eq!(n(c("rust", false, false, false), "Rust rust rustico"), 3);
+        assert_eq!(n(c("rust", true, false, false), "Rust rust rustico"), 2);
+        assert_eq!(n(c("rust", false, true, false), "Rust rust rustico"), 2);
+        assert_eq!(n(c("r.st", false, false, false), "rust r.st"), 1);
+        assert_eq!(n(c("r.st", false, false, true), "rust r.st"), 2);
+        assert_eq!(n(c("ação", false, true, false), "ação açãox"), 1);
+        assert!(c("(", false, false, true).padrao().is_err());
+        assert!(matches!(c("", false, false, false).padrao(), Ok(None)));
     }
 }

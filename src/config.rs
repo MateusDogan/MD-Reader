@@ -24,10 +24,12 @@ pub enum Acao {
     ZoomPadrao,
     AbrirNoEditor,
     ModoFoco,
+    Sobre,
+    VerFonte,
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 17] = [
+    pub const TODAS: [Acao; 19] = [
         Acao::Abrir,
         Acao::FecharAba,
         Acao::Recarregar,
@@ -45,6 +47,8 @@ impl Acao {
         Acao::ZoomPadrao,
         Acao::AbrirNoEditor,
         Acao::ModoFoco,
+        Acao::Sobre,
+        Acao::VerFonte,
     ];
 
     pub fn nome(self) -> &'static str {
@@ -66,6 +70,8 @@ impl Acao {
             Acao::ZoomPadrao => "Tamanho padrão do texto",
             Acao::AbrirNoEditor => "Abrir no editor",
             Acao::ModoFoco => "Modo foco",
+            Acao::Sobre => "Sobre o Leitor MD",
+            Acao::VerFonte => "Ver o Markdown (código-fonte)",
         }
     }
 
@@ -90,6 +96,8 @@ impl Acao {
             Acao::ZoomPadrao => ctrl(Key::Num0),
             Acao::AbrirNoEditor => ctrl(Key::E),
             Acao::ModoFoco => KeyboardShortcut::new(Modifiers::NONE, Key::F11),
+            Acao::Sobre => KeyboardShortcut::new(Modifiers::NONE, Key::F1),
+            Acao::VerFonte => ctrl(Key::U),
         }
     }
 }

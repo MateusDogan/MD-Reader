@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod codificacao;
 mod config;
 mod historico;
 mod icones;
 mod instalador;
 mod instancia;
+#[cfg(windows)]
+mod janela_windows;
 mod markdown;
 mod recentes;
 mod roteiro;
@@ -42,6 +45,8 @@ struct Documento {
     id: u64,
     caminho: PathBuf,
     texto: String,
+    /// Codificação do arquivo quando não é UTF-8 (mostrada no topo).
+    codificacao: Option<&'static str>,
     cache: CommonMarkCache,
     /// Seções, títulos, links e front-matter do texto.
     analise: Analise,
@@ -55,8 +60,15 @@ struct Documento {
     secoes_y: Vec<f32>,
     /// Fim do último trecho desenhado (para a altura da última seção).
     altura_total: f32,
+    /// Altura de cada seção da última vez que foi desenhada. Seções longe da tela não são
+    /// desenhadas: viram um espaço desta altura (documentos grandes, #22).
+    alturas: Vec<Option<f32>>,
+    /// Largura, tamanho do texto, tema e busca com que as alturas foram medidas.
+    chave_alturas: String,
     /// Rolar até esta seção (e fração dela) no próximo quadro.
     rolar_para: Option<(usize, f32)>,
+    /// Mostrando o Markdown cru (Ctrl+U) em vez do texto renderizado.
+    fonte: bool,
     /// Mantido vivo enquanto a aba existir; ao ser descartado, para de observar.
     _watcher: Option<RecommendedWatcher>,
     eventos: Option<Receiver<()>>,
@@ -64,7 +76,7 @@ struct Documento {
 
 impl Documento {
     fn abrir(id: u64, caminho: PathBuf, ctx: &egui::Context) -> Self {
-        let texto = ler(&caminho);
+        let (texto, codificacao) = ler(&caminho);
         let (watcher, eventos) = observar(&caminho, ctx);
         let mut cache = CommonMarkCache::default();
         sintaxe::registrar(&mut cache);
@@ -74,6 +86,7 @@ impl Documento {
             id,
             caminho,
             texto,
+            codificacao,
             cache,
             analise: Analise::default(),
             esquema_imagens,
@@ -81,7 +94,10 @@ impl Documento {
             restaurar: None,
             secoes_y: Vec::new(),
             altura_total: 0.0,
+            alturas: Vec::new(),
+            chave_alturas: String::new(),
             rolar_para: None,
+            fonte: false,
             _watcher: watcher,
             eventos,
         };
@@ -92,6 +108,7 @@ impl Documento {
     /// Recalcula seções e registra os links internos (o leitor trata o clique neles).
     fn analisar(&mut self) {
         self.analise = markdown::analisar(&self.texto);
+        self.alturas.clear();
         for l in &self.analise.links_internos {
             if self.cache.get_link_hook(l).is_none() {
                 self.cache.add_link_hook(l.clone());
@@ -129,7 +146,7 @@ impl Documento {
     }
 
     fn recarregar(&mut self) {
-        self.texto = ler(&self.caminho);
+        (self.texto, self.codificacao) = ler(&self.caminho);
         self.analisar();
     }
 
@@ -143,10 +160,15 @@ impl Documento {
     }
 }
 
-fn ler(p: &Path) -> String {
-    match fs::read_to_string(p) {
-        Ok(t) => sintaxe::normalizar_cercas(&t),
-        Err(e) => format!("# Erro ao abrir\n\n`{}`\n\n{e}", p.display()),
+/// Lê o arquivo (em UTF-8, UTF-16 ou Windows-1252) e devolve o texto e a codificação,
+/// quando não é UTF-8.
+fn ler(p: &Path) -> (String, Option<&'static str>) {
+    match fs::read(p) {
+        Ok(bytes) => {
+            let (texto, codificacao) = codificacao::decodificar(&bytes);
+            (sintaxe::normalizar_cercas(&texto), codificacao)
+        }
+        Err(e) => (format!("# Erro ao abrir\n\n`{}`\n\n{e}", p.display()), None),
     }
 }
 
@@ -286,6 +308,8 @@ struct App {
     /// Última configuração aplicada ao estilo (para reaplicar só quando mudar).
     cfg_aplicada: Option<Config>,
     config_aberta: bool,
+    /// Janela "Sobre" (versão, repositório, licença).
+    sobre_aberto: bool,
     aba_config: AbaConfig,
     /// Ação cujo atalho está sendo gravado na tela de configurações.
     gravando: Option<Acao>,
@@ -306,6 +330,8 @@ struct App {
     assentando: Option<u64>,
     /// Modo foco: só o texto, sem barra lateral, topo nem sumário.
     foco: bool,
+    /// Rolagem pedida pelo teclado (j/k, Espaço, g/G…), em pontos; positivo desce.
+    rolar_teclado: f32,
     /// Arquivos pedidos em menus desenhados com `&self` (abertos no fim do quadro).
     abrir_pendentes: RefCell<Vec<PathBuf>>,
     /// Modo de teste (`LEITOR_ROTEIRO` / `LEITOR_CAPTURA`): não restaura nem salva nada.
@@ -329,13 +355,30 @@ const PASSO_ABA: f32 = 50.0;
 
 #[derive(Default)]
 struct Busca {
-    consulta: String,
+    /// Texto e opções (maiúsculas, palavra inteira, expressão regular).
+    consulta: markdown::Consulta,
     /// Índice da ocorrência atual em `App::ocorrencias`.
     atual: usize,
     /// Pôr o foco no campo no próximo quadro.
     focar: bool,
     /// (consulta, atual, aba) do último quadro, para rolar só quando mudar.
-    ultima: (String, usize, u64),
+    ultima: (markdown::Consulta, usize, u64),
+    /// Padrão compilado e a consulta de onde ele veio (recompilado só quando ela muda).
+    padrao: Option<(markdown::Consulta, Result<Option<regex::Regex>, String>)>,
+}
+
+impl Busca {
+    /// Padrão da consulta atual (`None` se vazia ou inválida).
+    fn regex(&self) -> Option<regex::Regex> {
+        match &self.padrao {
+            Some((c, Ok(Some(re)))) if *c == self.consulta => Some(re.clone()),
+            _ => None,
+        }
+    }
+
+    fn invalida(&self) -> bool {
+        matches!(&self.padrao, Some((c, Err(_))) if *c == self.consulta)
+    }
 }
 
 /// Abas abertas, salvas ao fechar o programa.
@@ -350,10 +393,12 @@ const CHAVE_SESSAO: &str = "sessao";
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        tema::carregar_fontes(&cc.egui_ctx);
         // O zoom do egui (Ctrl+= / Ctrl+-) aumentaria a interface toda; aqui só o texto muda.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let cfg: Config = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_CONFIG)).unwrap_or_default();
+        tema::carregar_fontes(&cc.egui_ctx);
+        #[cfg(windows)]
+        janela_windows::preparar(cc, &cc.egui_ctx);
         let roteiro = roteiro::Roteiro::do_ambiente();
         let mut app = Self { cfg, teste: roteiro.is_some(), roteiro, ..Default::default() };
         if app.cfg.restaurar_sessao && !app.teste {
@@ -412,7 +457,10 @@ impl App {
             self.ocorrencias.clear();
             return;
         };
-        self.ocorrencias = markdown::buscar(&d.analise.secoes, &b.consulta);
+        if b.padrao.as_ref().is_none_or(|(c, _)| *c != b.consulta) {
+            b.padrao = Some((b.consulta.clone(), b.consulta.padrao()));
+        }
+        self.ocorrencias = b.regex().map(|re| markdown::buscar(&d.analise.secoes, &re)).unwrap_or_default();
         if b.atual >= self.ocorrencias.len() {
             b.atual = 0;
         }
@@ -560,6 +608,12 @@ impl App {
             Acao::AbaAnterior if n > 0 => self.ativa = (self.ativa + n - 1) % n,
             Acao::AbaProxima | Acao::AbaAnterior => {}
             Acao::Configuracoes => self.config_aberta = !self.config_aberta,
+            Acao::Sobre => self.sobre_aberto = !self.sobre_aberto,
+            Acao::VerFonte => {
+                if let Some(d) = self.docs.get_mut(self.ativa) {
+                    d.fonte = !d.fonte;
+                }
+            }
             Acao::FecharPrograma => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Acao::Buscar => {
                 if !self.docs.is_empty() {
@@ -632,6 +686,7 @@ impl App {
             && self.ciclo.is_none()
             && self.busca.is_none()
             && !self.config_aberta
+            && !self.sobre_aberto
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.alternar_foco(ctx);
@@ -667,9 +722,48 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Num9)) && n > 0 {
             self.ativa = n - 1;
         }
+        self.teclas_de_leitura(ctx);
+
         // "+" do teclado numérico também aumenta o texto.
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Plus)) {
             self.executar(Acao::ZoomMais, ctx);
+        }
+    }
+
+    /// Ler sem mouse, como no `less` e nos leitores de PDF: j/k e setas (linhas), Espaço e
+    /// PageDown/PageUp (páginas), g/Home e G/End (início e fim). Só quando nenhum campo de
+    /// texto nem janela está aberto.
+    fn teclas_de_leitura(&mut self, ctx: &egui::Context) {
+        if self.docs.is_empty()
+            || self.ciclo.is_some()
+            || self.config_aberta
+            || self.sobre_aberto
+            || ctx.wants_keyboard_input()
+        {
+            return;
+        }
+        let pagina = (ctx.screen_rect().height() - 140.0).max(100.0);
+        let linha = self.cfg.tamanho_texto * 1.6 * 3.0;
+        let fim = 1.0e7;
+        // Com Shift primeiro: o egui ignora o Shift a mais ao comparar.
+        let teclas = [
+            (Modifiers::SHIFT, Key::G, fim),
+            (Modifiers::SHIFT, Key::Space, -pagina),
+            (Modifiers::NONE, Key::G, -fim),
+            (Modifiers::NONE, Key::Home, -fim),
+            (Modifiers::NONE, Key::End, fim),
+            (Modifiers::NONE, Key::Space, pagina),
+            (Modifiers::NONE, Key::PageDown, pagina),
+            (Modifiers::NONE, Key::PageUp, -pagina),
+            (Modifiers::NONE, Key::J, linha),
+            (Modifiers::NONE, Key::ArrowDown, linha),
+            (Modifiers::NONE, Key::K, -linha),
+            (Modifiers::NONE, Key::ArrowUp, -linha),
+        ];
+        for (m, k, delta) in teclas {
+            while ctx.input_mut(|i| i.consume_key(m, k)) {
+                self.rolar_teclado += delta;
+            }
         }
     }
 
@@ -696,6 +790,7 @@ impl App {
                 ("Recarregar", Acao::Recarregar),
                 ("Fechar aba", Acao::FecharAba),
                 ("Abrir no editor", Acao::AbrirNoEditor),
+                ("Ver o Markdown", Acao::VerFonte),
                 ("Buscar…", Acao::Buscar),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
@@ -725,6 +820,9 @@ impl App {
                 }
             }
             ui.separator();
+            if item_menu(ui, "Sobre o Leitor MD", &atalho(Acao::Sobre)) {
+                acoes.push(Acao::Sobre);
+            }
             if item_menu(ui, "Sair", &atalho(Acao::FecharPrograma)) {
                 acoes.push(Acao::FecharPrograma);
             }
@@ -805,6 +903,11 @@ impl App {
             acoes.push(Acao::ModoFoco);
             fechar(ui);
         }
+        ui.separator();
+        if item_menu(ui, "Sobre o Leitor MD", &atalho(Acao::Sobre)) {
+            acoes.push(Acao::Sobre);
+            fechar(ui);
+        }
     }
 
     /// No modo foco o topo some. Encostar o mouse no alto da janela mostra uma barra pequena
@@ -859,8 +962,20 @@ impl App {
     fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut acoes: Vec<Acao> = Vec::new();
         let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), trilha(&d.caminho), d.caminho.display().to_string()));
+        // Etiquetas ao lado do caminho: codificação (quando não é UTF-8) e modo código-fonte.
+        let mut etiquetas: Vec<(&str, String)> = Vec::new();
+        if let Some(d) = self.docs.get(self.ativa) {
+            if let Some(c) = d.codificacao {
+                etiquetas.push((c, "O arquivo não está em UTF-8; foi convertido para exibir".to_owned()));
+            }
+            if d.fonte {
+                let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::VerFonte));
+                etiquetas.push(("Markdown", format!("Mostrando o código-fonte ({atalho} volta ao texto)")));
+            }
+        }
         let cfg = &self.cfg;
         let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let mut botao_maximizar = None;
 
         egui::TopBottomPanel::top("topo")
             .exact_height(ALTURA_TOPO)
@@ -874,14 +989,16 @@ impl App {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if icones::botao_janela(ui, Janela::Fechar, ALTURA_TOPO).clicked() {
+                        if icones::botao_janela(ui, Janela::Fechar, ALTURA_TOPO, false).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         let tipo = if maximizada { Janela::Restaurar } else { Janela::Maximizar };
-                        if icones::botao_janela(ui, tipo, ALTURA_TOPO).clicked() {
+                        let r = icones::botao_janela(ui, tipo, ALTURA_TOPO, sobre_maximizar());
+                        if r.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximizada));
                         }
-                        if icones::botao_janela(ui, Janela::Minimizar, ALTURA_TOPO).clicked() {
+                        botao_maximizar = Some(r.rect);
+                        if icones::botao_janela(ui, Janela::Minimizar, ALTURA_TOPO, false).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
                         ui.add_space(12.0);
@@ -907,6 +1024,13 @@ impl App {
                                     if r.clicked() {
                                         ctx.copy_text(completo.clone());
                                     }
+                                    for (texto, dica) in &etiquetas {
+                                        let g = texto_cortado(ui, texto, FontId::proportional(11.0), p.fraco, 200.0);
+                                        let (rect, r) = ui.allocate_exact_size(g.size() + vec2(12.0, 4.0), Sense::hover());
+                                        ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0_f32, p.borda), egui::StrokeKind::Inside);
+                                        ui.painter().galley(rect.min + vec2(6.0, 2.0), g, p.fraco);
+                                        r.on_hover_text(dica);
+                                    }
                                 }
                                 None => {
                                     ui.add(egui::Label::new(RichText::new("Leitor MD").strong().color(p.texto).size(14.5)).selectable(false));
@@ -917,6 +1041,10 @@ impl App {
                 });
             });
 
+        // No Windows, o botão de maximizar responde como o do sistema (menu do Snap Layouts).
+        #[cfg(windows)]
+        janela_windows::definir_botao_maximizar(ctx, botao_maximizar);
+        let _ = botao_maximizar;
         for a in acoes {
             self.executar(a, ctx);
         }
@@ -1194,7 +1322,7 @@ impl App {
                     Some(&a) => self.executar(a, ctx),
                     None => eprintln!("roteiro: ação desconhecida \"{nome}\""),
                 },
-                roteiro::Passo::Busca(texto) => self.busca.get_or_insert_with(Busca::default).consulta = texto,
+                roteiro::Passo::Busca(texto) => self.busca.get_or_insert_with(Busca::default).consulta.texto = texto,
                 _ => {}
             }
         }
@@ -1260,19 +1388,66 @@ impl App {
         .chain([("Ctrl+Tab".to_owned(), "Abas por uso recente".to_owned())])
         .collect();
 
-        let consulta = self.busca.as_ref().map(|b| b.consulta.clone()).filter(|q| !q.is_empty());
-        let secao_atual = consulta.as_ref().and_then(|_| self.ocorrencias.get(self.busca.as_ref()?.atual)).map(|o| o.secao);
+        let padrao = self.busca.as_ref().and_then(Busca::regex);
+        let secao_atual = padrao.as_ref().and_then(|_| self.ocorrencias.get(self.busca.as_ref()?.atual)).map(|o| o.secao);
         let mut links: Vec<String> = Vec::new();
         let recentes: Vec<PathBuf> = self.cfg.recentes.iter().map(PathBuf::from).filter(|p| p.is_file()).take(6).collect();
         let mut abrir_recente = None;
         let mut area = egui::Rect::NOTHING;
+        let tamanho_texto = self.cfg.tamanho_texto;
+        let rolar_teclado = std::mem::take(&mut self.rolar_teclado);
+        // Link de um título copiado pelo "#" ao lado dele.
+        let mut copiar_link: Option<String> = None;
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.fundo)).show(ctx, |ui| {
             area = ui.max_rect();
             match self.docs.get_mut(self.ativa) {
+                // Ctrl+U: o Markdown cru, selecionável, na mesma coluna do texto.
+                Some(d) if d.fonte => {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("fonte", d.caminho.display().to_string()))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let disponivel = ui.available_width();
+                            let largura = largura_max.min(disponivel - 56.0).max(200.0);
+                            let margem = ((disponivel - largura) / 2.0).max(28.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(margem);
+                                ui.vertical(|ui| {
+                                    ui.set_width(largura);
+                                    ui.add_space(26.0);
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut d.texto.as_str())
+                                            .font(FontId::monospace(tamanho_texto * 0.9))
+                                            .text_color(p.texto)
+                                            .frame(false)
+                                            .desired_width(largura)
+                                            .desired_rows(1),
+                                    );
+                                    ui.add_space(60.0);
+                                    if rolar_teclado != 0.0 {
+                                        ui.scroll_with_delta(vec2(0.0, -rolar_teclado));
+                                    }
+                                });
+                            });
+                        });
+                }
                 Some(d) => {
-                    let Documento { analise, cache, secoes_y, rolar_para, restaurar, rolagem, esquema_imagens, caminho, altura_total, .. } =
-                        d;
+                    let nome_arquivo = d.titulo();
+                    let Documento {
+                        analise,
+                        cache,
+                        secoes_y,
+                        rolar_para,
+                        restaurar,
+                        rolagem,
+                        esquema_imagens,
+                        caminho,
+                        altura_total,
+                        alturas,
+                        chave_alturas,
+                        ..
+                    } = d;
                     // id_salt pelo caminho: cada arquivo guarda a própria posição de rolagem.
                     let mut rolavel =
                         egui::ScrollArea::vertical().id_salt(("doc", caminho.display().to_string())).auto_shrink([false, false]);
@@ -1294,7 +1469,20 @@ impl App {
                                     ui.add_space(14.0);
                                 }
                                 secoes_y.resize(analise.secoes.len(), 0.0);
+                                let alertas = markdown::alertas(ui.visuals().dark_mode);
                                 let fundo_busca = tema::misturar(p.fundo, p.destaque, 0.42);
+                                // As alturas medidas valem enquanto largura, texto, tema e busca não mudam.
+                                let chave = format!(
+                                    "{largura:.0}|{tamanho_texto}|{}|{}",
+                                    ui.visuals().dark_mode,
+                                    padrao.as_ref().map_or("", |r| r.as_str())
+                                );
+                                if *chave_alturas != chave || alturas.len() != analise.secoes.len() {
+                                    *chave_alturas = chave;
+                                    *alturas = vec![None; analise.secoes.len()];
+                                }
+                                // Desenha só o que está a até uma tela de distância da parte visível.
+                                let visivel = ui.clip_rect().expand2(vec2(0.0, ui.clip_rect().height()));
                                 for (i, secao) in analise.secoes.iter().enumerate() {
                                     // Cada seção começa num título: um respiro a mais antes dele
                                     // (mais espaço acima do título que abaixo).
@@ -1302,24 +1490,58 @@ impl App {
                                         ui.add_space(12.0);
                                     }
                                     let y0 = ui.cursor().top();
-                                    let texto = match &consulta {
-                                        Some(q) => Cow::Owned(markdown::destacar(&secao.texto, q)),
-                                        None => Cow::Borrowed(secao.texto.as_str()),
-                                    };
-                                    ui.push_id(i, |ui| {
-                                        if consulta.is_some() {
-                                            ui.visuals_mut().code_bg_color = fundo_busca;
-                                        }
-                                        CommonMarkViewer::new()
-                                            .syntax_theme_light(sintaxe::CLARO)
-                                            .syntax_theme_dark(sintaxe::ESCURO)
-                                            .default_implicit_uri_scheme(esquema_imagens.as_str())
-                                            .show(ui, cache, &texto);
-                                    });
-                                    // O egui_commonmark zera os links a cada `show`: lê logo depois.
-                                    links.extend(cache.link_hooks().iter().filter(|(_, &c)| c).map(|(l, _)| l.clone()));
+                                    let longe = alturas[i].is_some_and(|h| y0 > visivel.bottom() || y0 + h < visivel.top());
+                                    let medir_de_novo = rolar_para.is_some_and(|(alvo, _)| alvo == i);
+                                    if longe && !medir_de_novo {
+                                        ui.add_space(alturas[i].unwrap_or_default());
+                                    } else {
+                                        let texto = match &padrao {
+                                            Some(re) => Cow::Owned(markdown::destacar(&secao.texto, re)),
+                                            None => Cow::Borrowed(secao.texto.as_str()),
+                                        };
+                                        ui.push_id(i, |ui| {
+                                            if padrao.is_some() {
+                                                ui.visuals_mut().code_bg_color = fundo_busca;
+                                            }
+                                            CommonMarkViewer::new()
+                                                .syntax_theme_light(sintaxe::CLARO)
+                                                .syntax_theme_dark(sintaxe::ESCURO)
+                                                .default_implicit_uri_scheme(esquema_imagens.as_str())
+                                                .alerts(alertas.clone())
+                                                .show(ui, cache, &texto);
+                                        });
+                                        // O egui_commonmark zera os links a cada `show`: lê logo depois.
+                                        links.extend(cache.link_hooks().iter().filter(|(_, &c)| c).map(|(l, _)| l.clone()));
+                                        alturas[i] = Some(ui.cursor().top() - y0);
+                                    }
                                     let y1 = ui.cursor().top();
                                     secoes_y[i] = y0 - origem;
+                                    // "#" ao lado do título, ao passar o mouse: copia `arquivo.md#ancora`.
+                                    if let Some(m) = analise.titulos.iter().find(|m| m.secao == i && m.fracao == 0.0) {
+                                        use egui_commonmark_backend::misc::{ENTRELINHA, ENTRELINHA_TITULO, ESCALA_TITULOS};
+                                        let escala = ESCALA_TITULOS[(m.titulo.nivel as usize).saturating_sub(1).min(5)];
+                                        let h = tamanho_texto * escala * ENTRELINHA_TITULO;
+                                        // O egui_commonmark põe uma linha de texto antes de cada título.
+                                        let topo = y0 + tamanho_texto * ENTRELINHA;
+                                        let esquerda = ui.min_rect().left();
+                                        let faixa = egui::Rect::from_min_max(
+                                            egui::pos2(esquerda - 34.0, topo),
+                                            egui::pos2(esquerda + largura, topo + h),
+                                        );
+                                        if ui.rect_contains_pointer(faixa) {
+                                            let r = egui::Rect::from_center_size(egui::pos2(esquerda - 17.0, topo + h / 2.0), vec2(24.0, 24.0));
+                                            let resp = ui.interact(r, ui.id().with(("link_titulo", i)), Sense::click());
+                                            let cor = if resp.hovered() { p.destaque } else { p.fraco };
+                                            ui.painter().text(r.center(), Align2::CENTER_CENTER, "#", FontId::proportional(17.0), cor);
+                                            if resp
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .on_hover_text("Copiar o link deste título")
+                                                .clicked()
+                                            {
+                                                copiar_link = Some(format!("{nome_arquivo}#{}", m.titulo.slug));
+                                            }
+                                        }
+                                    }
                                     if secao_atual == Some(i) {
                                         let x = ui.min_rect().left() - 16.0;
                                         let barra = egui::Rect::from_min_max(egui::pos2(x, y0 + 2.0), egui::pos2(x + 3.0, y1 - 6.0));
@@ -1337,6 +1559,9 @@ impl App {
                                 }
                                 *altura_total = ui.cursor().top() - origem;
                                 ui.add_space(60.0);
+                                if rolar_teclado != 0.0 {
+                                    ui.scroll_with_delta(vec2(0.0, -rolar_teclado));
+                                }
                             });
                         });
                     });
@@ -1395,6 +1620,10 @@ impl App {
         if abrir {
             self.dialogo_abrir(ctx);
         }
+        if let Some(l) = copiar_link {
+            ctx.copy_text(l.clone());
+            self.aviso = Some((format!("Link copiado: {l}"), ctx.input(|i| i.time)));
+        }
         if let Some(c) = abrir_recente {
             self.abrir(c, ctx);
         }
@@ -1410,9 +1639,10 @@ impl App {
     fn barra_busca(&mut self, ctx: &egui::Context, p: &Paleta, area: egui::Rect) {
         let n = self.ocorrencias.len();
         let Some(b) = &mut self.busca else { return };
+        let invalida = b.invalida();
         let mut fechar = false;
         let mut passo: Option<bool> = None;
-        let largura = 330.0;
+        let largura = 420.0;
         egui::Area::new(egui::Id::new("barra_busca"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(area.right() - largura - 22.0, area.top() + 12.0))
@@ -1431,18 +1661,18 @@ impl App {
                             icones::desenhar(ui.painter(), r_icone.shrink(1.0), Icone::Buscar, p.fraco);
                             ui.add_space(4.0);
                             let campo = ui.add(
-                                egui::TextEdit::singleline(&mut b.consulta)
+                                egui::TextEdit::singleline(&mut b.consulta.texto)
                                     .id(egui::Id::new("campo_busca"))
                                     .hint_text("Buscar no documento")
                                     .frame(false)
-                                    .desired_width(150.0),
+                                    .desired_width(140.0),
                             );
                             if std::mem::take(&mut b.focar) {
                                 campo.request_focus();
                                 if let Some(mut estado) = egui::TextEdit::load_state(ctx, campo.id) {
                                     let tudo = egui::text::CCursorRange::two(
                                         egui::text::CCursor::new(0),
-                                        egui::text::CCursor::new(b.consulta.chars().count()),
+                                        egui::text::CCursor::new(b.consulta.texto.chars().count()),
                                     );
                                     estado.cursor.set_char_range(Some(tudo));
                                     estado.store(ctx, campo.id);
@@ -1452,8 +1682,25 @@ impl App {
                                 passo = Some(ctx.input(|i| i.modifiers.shift));
                                 campo.request_focus();
                             }
-                            let contagem = if b.consulta.is_empty() {
+                            // Opções: maiúsculas, palavra inteira e expressão regular (como no VS Code).
+                            for (ligada, rotulo, dica) in [
+                                (&mut b.consulta.maiusculas, "Aa", "Diferenciar maiúsculas e minúsculas"),
+                                (&mut b.consulta.palavra, "ab", "Só palavras inteiras"),
+                                (&mut b.consulta.regex, ".*", "Expressão regular"),
+                            ] {
+                                let texto = RichText::new(rotulo).monospace().size(12.0).color(if *ligada { p.destaque } else { p.fraco });
+                                let mut botao = egui::Button::new(texto).selected(*ligada).min_size(vec2(26.0, 24.0));
+                                if !*ligada {
+                                    botao = botao.frame(false);
+                                }
+                                if ui.add(botao).on_hover_text(dica).clicked() {
+                                    *ligada = !*ligada;
+                                }
+                            }
+                            let contagem = if b.consulta.texto.is_empty() {
                                 String::new()
+                            } else if invalida {
+                                "inválida".to_owned()
                             } else if n == 0 {
                                 "nenhum".to_owned()
                             } else {
@@ -1640,6 +1887,48 @@ impl App {
             });
         if (resp.inner || resp.should_close()) && self.gravando.is_none() {
             self.config_aberta = false;
+        }
+    }
+
+    /// Janela "Sobre": ícone, versão, repositório, licença e como atualizar.
+    fn janela_sobre(&mut self, ctx: &egui::Context, p: &Paleta) {
+        if !self.sobre_aberto {
+            return;
+        }
+        let resp = egui::Modal::new(egui::Id::new("sobre"))
+            .backdrop_color(Color32::from_black_alpha(70))
+            .frame(egui::Frame::popup(&ctx.style()).fill(p.janela).corner_radius(14.0).inner_margin(24.0))
+            .show(ctx, |ui| {
+                ui.set_width(360.0);
+                let mut fechar = false;
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::from_bytes("bytes://leitor-md.svg", instalador::ICONE_SVG.as_bytes())
+                            .fit_to_exact_size(vec2(64.0, 64.0)),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Leitor MD").size(22.0).strong().color(p.texto));
+                    ui.label(RichText::new(format!("Versão {}", instalador::VERSAO)).color(p.fraco));
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Leitor de Markdown leve e nativo para Windows e Linux.").color(p.texto));
+                    ui.add_space(8.0);
+                    ui.hyperlink_to(RichText::new("Repositório no GitHub").color(p.destaque), instalador::REPOSITORIO);
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Para atualizar, rode no terminal:").size(12.5).color(p.fraco));
+                    egui::Frame::new().fill(p.codigo).corner_radius(6.0).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
+                        ui.label(RichText::new("leitor_md --atualizar").monospace().color(p.texto));
+                    });
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Licença MIT · © 2026 Mateus Oliveira Dogan").size(12.0).color(p.fraco));
+                    ui.add_space(12.0);
+                    if ui.add(egui::Button::new("Fechar").min_size(vec2(100.0, 30.0))).clicked() {
+                        fechar = true;
+                    }
+                });
+                fechar
+            });
+        if resp.inner || resp.should_close() {
+            self.sobre_aberto = false;
         }
     }
 
@@ -1926,6 +2215,8 @@ impl eframe::App for App {
         let p = Paleta::atual(ctx, &self.cfg);
         // a sidebar vem antes do topo para ocupar a altura toda da janela
         if self.foco {
+            #[cfg(windows)]
+            janela_windows::definir_botao_maximizar(ctx, None);
             self.barra_foco(ctx, &p);
         } else {
             if self.cfg.sidebar_aberta {
@@ -1944,6 +2235,7 @@ impl eframe::App for App {
         }
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
+        self.janela_sobre(ctx, &p);
         self.mostrar_aviso(ctx, &p);
         borda_da_janela(ctx, &p);
         bordas_redimensionar(ctx);
@@ -2030,6 +2322,14 @@ fn bordas_redimensionar(ctx: &egui::Context) {
     if ctx.input(|i| i.pointer.primary_pressed()) {
         ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir.0));
     }
+}
+
+/// O mouse está sobre o botão de maximizar, segundo o Windows (veja `janela_windows`).
+fn sobre_maximizar() -> bool {
+    #[cfg(windows)]
+    return janela_windows::sobre_maximizar();
+    #[cfg(not(windows))]
+    false
 }
 
 /// Ícone da janela e da barra de tarefas, desenhado a partir do SVG do programa.

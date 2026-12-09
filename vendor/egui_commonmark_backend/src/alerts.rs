@@ -1,4 +1,4 @@
-use crate::elements::{blockquote, newline};
+use crate::elements::newline;
 use egui::Ui;
 use std::collections::HashMap;
 
@@ -15,16 +15,25 @@ pub struct Alert {
 }
 
 // Seperate function to not leak into the public API
+// Leitor MD: caixa com fundo tingido, barra lateral e título (em vez da citação simples).
 pub fn alert_ui(alert: &Alert, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    blockquote(ui, alert.accent_color, |ui| {
-        newline(ui);
-        ui.colored_label(alert.accent_color, alert.icon.to_string());
-        ui.add_space(3.0);
-        ui.colored_label(alert.accent_color, &alert.identifier_rendered);
-        // end line
-        newline(ui);
-        add_contents(ui);
-    })
+    let cor = alert.accent_color;
+    let resp = egui::Frame::new()
+        .fill(cor.gamma_multiply(0.10))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 8 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.colored_label(cor, alert.icon.to_string());
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(&alert.identifier_rendered).color(cor).strong());
+            newline(ui);
+            add_contents(ui);
+        })
+        .response;
+    let barra = egui::Rect::from_min_size(resp.rect.min, egui::vec2(3.0, resp.rect.height()));
+    let cantos = egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 };
+    ui.painter().rect_filled(barra, cantos, cor);
 }
 
 #[derive(Debug, Clone)]

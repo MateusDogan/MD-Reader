@@ -22,6 +22,8 @@ notify = "8"
 serde = { version = "1", features = ["derive"] }
 # resposta da API do GitHub no --atualizar (já vem com outras dependências)
 serde_json = "1"
+# busca com opções (palavra inteira, expressão regular); já vem com o syntect
+regex = "1"
 # ícone da janela, desenhado a partir do SVG (a mesma versão usada pelo egui_commonmark)
 egui_extras = { version = "0.31", features = ["svg"] }
 
@@ -31,8 +33,17 @@ lto = true
 codegen-units = 1
 strip = true
 
+# Ícone e versão dentro do .exe do Windows (build.rs)
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Console"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Console", "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse",
+] }
+# janela nativa (HWND) para os ajustes do Windows 11 (a mesma versão usada pelo eframe)
+raw-window-handle = "0.6"
 # associação de arquivos no --instalar (registro do usuário, sem administrador)
 winreg = "0.55"
 

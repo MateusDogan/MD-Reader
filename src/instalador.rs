@@ -24,7 +24,7 @@ use std::{
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 /// Endereço do repositório (campo `repository` do Cargo.toml).
-const REPOSITORIO: &str = env!("CARGO_PKG_REPOSITORY");
+pub const REPOSITORIO: &str = env!("CARGO_PKG_REPOSITORY");
 /// Ícone do programa: atalho do Linux e ícone da janela.
 pub const ICONE_SVG: &str = include_str!("../assets/leitor-md.svg");
 /// Nome usado pelo eframe para a pasta da configuração: no Windows é o título do app (como
@@ -802,6 +802,57 @@ mod testes {
         let tamanho = Some(eframe::egui::SizeHint::Size(128, 128));
         let img = egui_extras::image::load_svg_bytes_with_size(ICONE_SVG.as_bytes(), tamanho).unwrap();
         assert_eq!(img.size, [128, 128]);
+    }
+
+    /// Desenha o ícone do SVG nos tamanhos do Windows, cada um como PNG dentro do `.ico`.
+    fn ico_do_svg() -> Vec<u8> {
+        use image::ImageEncoder;
+        let tamanhos = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
+        let imagens: Vec<Vec<u8>> = tamanhos
+            .iter()
+            .map(|&t| {
+                let dica = Some(eframe::egui::SizeHint::Size(t, t));
+                let img = egui_extras::image::load_svg_bytes_with_size(ICONE_SVG.as_bytes(), dica).unwrap();
+                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+                let mut png = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut png)
+                    .write_image(&rgba, t, t, image::ExtendedColorType::Rgba8)
+                    .unwrap();
+                png
+            })
+            .collect();
+        // ICONDIR (6 bytes) + uma ICONDIRENTRY (16 bytes) por imagem + os PNGs.
+        let mut ico = vec![0, 0, 1, 0];
+        ico.extend((tamanhos.len() as u16).to_le_bytes());
+        let mut deslocamento = 6 + 16 * tamanhos.len() as u32;
+        for (t, png) in tamanhos.iter().zip(&imagens) {
+            let lado = if *t >= 256 { 0 } else { *t as u8 }; // 0 = 256
+            ico.extend([lado, lado, 0, 0]);
+            ico.extend(1u16.to_le_bytes()); // planos
+            ico.extend(32u16.to_le_bytes()); // bits por pixel
+            ico.extend((png.len() as u32).to_le_bytes());
+            ico.extend(deslocamento.to_le_bytes());
+            deslocamento += png.len() as u32;
+        }
+        for png in imagens {
+            ico.extend(png);
+        }
+        ico
+    }
+
+    /// Regera `assets/leitor-md.ico` depois de mudar o SVG:
+    /// `cargo test gerar_ico -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_ico() {
+        fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/leitor-md.ico"), ico_do_svg()).unwrap();
+    }
+
+    /// O `.ico` embutido no executável do Windows precisa acompanhar o SVG.
+    #[test]
+    fn ico_atualizado() {
+        let gravado = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/leitor-md.ico")).unwrap();
+        assert!(gravado == ico_do_svg(), "rode `cargo test gerar_ico -- --ignored` para regerar o .ico");
     }
 
     #[test]

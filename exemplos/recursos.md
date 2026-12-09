@@ -37,3 +37,20 @@ Mais texto para a busca encontrar: recursos, recursos.
 [^1]: A nota.
 
 [doc]: https://commonmark.org
+
+## Alertas
+
+> [!NOTE]
+> Alertas do GitHub viram caixas coloridas.
+
+> [!TIP]
+> Também vale escrever `[!DICA]`, em português.
+
+> [!IMPORTANT]
+> Informação importante.
+
+> [!WARNING]
+> Cuidado com isto.
+
+> [!CAUTION]
+> Ação perigosa.

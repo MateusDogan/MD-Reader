@@ -137,13 +137,15 @@ pub enum Janela {
     Fechar,
 }
 
-pub fn botao_janela(ui: &mut Ui, tipo: Janela, altura: f32) -> Response {
+/// `sobre_externo`: o mouse está em cima, segundo o sistema (no Windows, o botão de maximizar
+/// é área não-cliente por causa do Snap Layouts e o egui não vê o mouse sobre ele).
+pub fn botao_janela(ui: &mut Ui, tipo: Janela, altura: f32, sobre_externo: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(46.0, altura), Sense::click());
     if ui.is_rect_visible(rect) {
         let v = ui.visuals();
         let fechar = tipo == Janela::Fechar;
         let mut cor = v.widgets.noninteractive.fg_stroke.color;
-        if resp.hovered() {
+        if resp.hovered() || sobre_externo {
             let fundo = if fechar {
                 Color32::from_rgb(0xC4, 0x2B, 0x1C)
             } else if resp.is_pointer_button_down_on() {
