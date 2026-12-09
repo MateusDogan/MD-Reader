@@ -41,7 +41,7 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 ## Decisões e o que foi aprendido
 
 - **Configuração persistida** pelo eframe (feature `persistence`) na chave `"config"` em
-  `%APPDATA%\Leitor MD\datapp.ron` (no Linux, `~/.local/share/leitor_md/`). Se editar esse
+  `%APPDATA%\Leitor MD\data\app.ron` (no Linux, `~/.local/share/leitor_md/`). Se editar esse
   arquivo à mão no Windows, grave **sem BOM**: com BOM o RON não é lido e tudo volta ao padrão.
 - **Captura de tela para conferir a interface** sem tocar no teclado: `PrintWindow(hwnd, hdc, 2)`
   (PW_RENDERFULLCONTENT) via PowerShell + System.Drawing funciona com a janela OpenGL do egui.
