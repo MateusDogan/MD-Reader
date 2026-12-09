@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2021"
 description = "Leitor de Markdown leve e nativo para Windows e Linux"
 repository = "https://github.com/MateusDogan/MD-Reader"
+license = "MIT"
 
 [dependencies]
 eframe = { version = "0.31", features = ["persistence"] }

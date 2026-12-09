@@ -12,6 +12,7 @@ Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 - [Desenvolvimento](#desenvolvimento)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Pendências](#pendências)
+- [Licença](#licença)
 
 ## Instalar
 
@@ -247,4 +248,7 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | [#25](https://github.com/MateusDogan/MD-Reader/issues/25) | P4 | Texto dentro de imagens SVG |
 | [#26](https://github.com/MateusDogan/MD-Reader/issues/26) | P4 | Tabela: célula só com código ~1 px acima do texto vizinho |
 
-O projeto ainda não tem licença definida.
+## Licença
+
+[MIT](LICENSE) © 2026 Mateus Oliveira Dogan. As bibliotecas em `vendor/` mantêm as licenças
+delas (MIT ou Apache-2.0).

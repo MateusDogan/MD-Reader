@@ -198,4 +198,4 @@ Pendências: todas estão nas issues do GitHub (tabela "Pendências" no README).
 - #19–#23 (P3): Snap Layouts/sombra no Windows 11, busca em linhas com código, arquivos fora do
   UTF-8, desempenho em documentos grandes, ícone no `.exe` e tela Sobre.
 - #12 (P4): Debian de verdade, Wayland, job da CI em `debian:12` e pacote `.deb`.
-- O projeto não tem licença definida (decisão do usuário).
+- Licença: MIT (arquivo `LICENSE`), escolhida pelo usuário em 2026-12-09. O repositório pode ficar público.
