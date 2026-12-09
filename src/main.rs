@@ -5,6 +5,7 @@ mod historico;
 mod icones;
 mod instancia;
 mod recentes;
+mod sintaxe;
 mod tema;
 
 use config::{Acao, Config, Tema, CORES};
@@ -43,7 +44,9 @@ impl Documento {
     fn abrir(id: u64, caminho: PathBuf, ctx: &egui::Context) -> Self {
         let texto = ler(&caminho);
         let (watcher, eventos) = observar(&caminho, ctx);
-        Self { id, caminho, texto, cache: CommonMarkCache::default(), _watcher: watcher, eventos }
+        let mut cache = CommonMarkCache::default();
+        sintaxe::registrar(&mut cache);
+        Self { id, caminho, texto, cache, _watcher: watcher, eventos }
     }
 
     fn titulo(&self) -> String {
@@ -53,9 +56,6 @@ impl Documento {
             .unwrap_or_else(|| self.caminho.display().to_string())
     }
 
-    fn pasta(&self) -> String {
-        self.caminho.parent().map(|p| p.display().to_string()).unwrap_or_default()
-    }
 
     fn nome_da_pasta(&self) -> String {
         self.caminho
@@ -70,17 +70,21 @@ impl Documento {
     }
 
     /// Recarrega se o arquivo foi salvo desde o último quadro.
-    fn verificar_mudancas(&mut self) {
-        if let Some(rx) = &self.eventos {
-            if rx.try_iter().count() > 0 {
-                self.recarregar();
-            }
+    /// Recarrega se o arquivo mudou no disco. Devolve se recarregou.
+    fn verificar_mudancas(&mut self) -> bool {
+        let mudou = self.eventos.as_ref().is_some_and(|rx| rx.try_iter().count() > 0);
+        if mudou {
+            self.recarregar();
         }
+        mudou
     }
 }
 
 fn ler(p: &Path) -> String {
-    fs::read_to_string(p).unwrap_or_else(|e| format!("# Erro ao abrir\n\n`{}`\n\n{e}", p.display()))
+    match fs::read_to_string(p) {
+        Ok(t) => sintaxe::normalizar_cercas(&t),
+        Err(e) => format!("# Erro ao abrir\n\n`{}`\n\n{e}", p.display()),
+    }
 }
 
 /// Observa a pasta do arquivo (editores que salvam via arquivo temporário trocam o arquivo inteiro)
@@ -189,6 +193,8 @@ struct App {
     aba_config: AbaConfig,
     /// Ação cujo atalho está sendo gravado na tela de configurações.
     gravando: Option<Acao>,
+    /// Aviso rápido no rodapé (texto, momento em que apareceu).
+    aviso: Option<(String, f64)>,
 }
 
 impl App {
@@ -245,9 +251,10 @@ impl App {
         }
     }
 
-    fn recarregar_ativa(&mut self) {
+    fn recarregar_ativa(&mut self, ctx: &egui::Context) {
         if let Some(d) = self.docs.get_mut(self.ativa) {
             d.recarregar();
+            self.aviso = Some(("Recarregado".to_owned(), ctx.input(|i| i.time)));
         }
     }
 
@@ -291,7 +298,7 @@ impl App {
                 let alvo = self.destacada().unwrap_or(self.ativa);
                 self.fechar(alvo);
             }
-            Acao::Recarregar => self.recarregar_ativa(),
+            Acao::Recarregar => self.recarregar_ativa(ctx),
             Acao::AlternarSidebar => self.cfg.sidebar_aberta = !self.cfg.sidebar_aberta,
             Acao::Voltar => self.navegar(true),
             Acao::Avancar => self.navegar(false),
@@ -416,7 +423,7 @@ impl App {
 
     fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut acoes: Vec<Acao> = Vec::new();
-        let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), d.pasta(), d.caminho.display().to_string()));
+        let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), trilha(&d.caminho), d.caminho.display().to_string()));
         let cfg = &self.cfg;
         let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
         let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -472,7 +479,7 @@ impl App {
                                                 .wrap_mode(TextWrapMode::Truncate)
                                                 .sense(Sense::click()),
                                         )
-                                        .on_hover_text("Clique para copiar o caminho");
+                                        .on_hover_text(format!("{completo}\nClique para copiar o caminho"));
                                     if r.clicked() {
                                         ctx.copy_text(completo.clone());
                                     }
@@ -499,6 +506,7 @@ impl App {
         let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
+            .show_separator_line(false)
             .resizable(true)
             .default_width(250.0)
             .width_range(190.0..=440.0)
@@ -512,14 +520,13 @@ impl App {
                 filho.add_space(-2.0);
                 self.botoes_nav(&mut filho, &mut acoes);
                 ui.add_space(6.0);
+                if botao_lista(ui, p, Icone::Mais, "Abrir arquivo").on_hover_text(&dica_abrir).clicked() {
+                    abrir = true;
+                }
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(format!("ABAS  {}", self.docs.len())).size(11.5).color(p.fraco).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icones::botao(ui, Icone::Mais, &dica_abrir, true, false).clicked() {
-                            abrir = true;
-                        }
-                    });
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Abas").size(12.0).color(p.fraco));
                 });
                 ui.add_space(4.0);
 
@@ -603,6 +610,31 @@ impl App {
         }
     }
 
+    /// Aviso discreto no rodapé que some sozinho depois de 1,6 s.
+    fn mostrar_aviso(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let Some((texto, inicio)) = &self.aviso else { return };
+        let passado = ctx.input(|i| i.time) - inicio;
+        if passado > 1.6 {
+            self.aviso = None;
+            return;
+        }
+        let alfa = (((1.6 - passado) / 0.3).min(1.0)) as f32;
+        egui::Area::new(egui::Id::new("aviso"))
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(alfa);
+                egui::Frame::new()
+                    .fill(p.janela)
+                    .stroke(Stroke::new(1.0_f32, p.borda))
+                    .corner_radius(8.0)
+                    .inner_margin(Margin::symmetric(14, 7))
+                    .show(ui, |ui| ui.label(RichText::new(texto.as_str()).color(p.texto).size(13.0)));
+            });
+        ctx.request_repaint();
+    }
+
     fn conteudo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut abrir = false;
         let largura_max = self.cfg.largura_texto;
@@ -632,7 +664,10 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.set_width(largura);
                                     ui.add_space(26.0);
-                                    CommonMarkViewer::new().show(ui, &mut d.cache, &d.texto);
+                                    CommonMarkViewer::new()
+                                        .syntax_theme_light(sintaxe::CLARO)
+                                        .syntax_theme_dark(sintaxe::ESCURO)
+                                        .show(ui, &mut d.cache, &d.texto);
                                     ui.add_space(60.0);
                                 });
                             });
@@ -926,8 +961,11 @@ impl eframe::App for App {
             self.cfg_aplicada = Some(self.cfg.clone());
         }
 
+        let ativa_id = self.docs.get(self.ativa).map(|d| d.id);
         for d in &mut self.docs {
-            d.verificar_mudancas();
+            if d.verificar_mudancas() && Some(d.id) == ativa_id {
+                self.aviso = Some(("Arquivo atualizado no disco".to_owned(), ctx.input(|i| i.time)));
+            }
         }
 
         if self.gravando.is_some() {
@@ -980,11 +1018,48 @@ impl eframe::App for App {
         self.conteudo(ctx, &p);
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
+        self.mostrar_aviso(ctx, &p);
+        borda_da_janela(ctx, &p);
         bordas_redimensionar(ctx);
     }
 }
 
 const ALTURA_TOPO: f32 = 46.0;
+
+/// As duas últimas pastas do caminho, para o topo: `leitor_md › exemplos`.
+fn trilha(p: &Path) -> String {
+    let pastas: Vec<String> = p
+        .parent()
+        .map(|d| d.components().filter_map(|c| c.as_os_str().to_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    let inicio = pastas.len().saturating_sub(2);
+    let mut t = pastas[inicio..].join("  ›  ");
+    if inicio > 0 {
+        t = format!("…  ›  {t}");
+    }
+    t
+}
+
+/// Sem a moldura do sistema, desenha uma borda fina em volta da janela (exceto maximizada).
+fn borda_da_janela(ctx: &egui::Context, p: &Paleta) {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let pintor = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("borda")));
+    pintor.rect_stroke(ctx.screen_rect(), 0.0, Stroke::new(1.0_f32, p.borda), egui::StrokeKind::Inside);
+}
+
+/// Botão de largura total com ícone e texto, como o "+ Criar" da sidebar do Claude.
+fn botao_lista(ui: &mut egui::Ui, p: &Paleta, icone: Icone, texto: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 8.0, p.hover);
+    }
+    let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(13.0, 13.0));
+    icones::desenhar(ui.painter(), r_icone, icone, p.texto);
+    ui.painter().text(rect.left_center() + vec2(36.0, 0.0), egui::Align2::LEFT_CENTER, texto, FontId::proportional(14.0), p.texto);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
 
 /// Arrastar move a janela; clique duplo maximiza/restaura (como numa barra de título).
 fn tratar_arrasto(ctx: &egui::Context, r: &egui::Response) {

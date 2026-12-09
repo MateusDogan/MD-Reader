@@ -81,7 +81,7 @@ pub fn aplicar(ctx: &egui::Context, cfg: &Config) {
             (TextStyle::Small, FontId::proportional(fs * 0.8)),
             (TextStyle::Body, FontId::proportional(fs)),
             (TextStyle::Button, FontId::proportional(fs * 0.93)),
-            (TextStyle::Heading, FontId::proportional(fs * 1.45)),
+            (TextStyle::Heading, FontId::proportional(fs * 1.9)),
             (TextStyle::Monospace, FontId::monospace(fs * 0.9)),
         ]
         .into();

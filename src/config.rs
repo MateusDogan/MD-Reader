@@ -111,7 +111,7 @@ impl Default for Config {
             tema: Tema::Sistema,
             destaque: CORES[0].1,
             tamanho_texto: 15.0,
-            largura_texto: 780.0,
+            largura_texto: 720.0,
             sidebar_aberta: true,
             atalhos: BTreeMap::new(),
         }
