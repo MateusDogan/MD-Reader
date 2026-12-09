@@ -558,6 +558,7 @@ impl App {
         let livre = arrasto.is_none();
         for (i, (d, (lugar, resp))) in self.docs.iter().zip(lugares).enumerate() {
             let ativa = i == self.ativa;
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, ativa, d.titulo()));
             let sobre = livre && ui.rect_contains_pointer(lugar);
             // botão de fechar (por cima do item, então recebe o clique primeiro)
             let r_fechar = egui::Rect::from_center_size(lugar.right_center() - vec2(18.0, 0.0), vec2(22.0, 22.0));

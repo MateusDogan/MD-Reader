@@ -16,6 +16,8 @@ pub struct Paleta {
     pub hover: Color32,
     pub codigo: Color32,
     pub destaque: Color32,
+    /// O destaque ajustado para ter contraste de texto (4,5:1) sobre o fundo: links e rótulos.
+    pub destaque_texto: Color32,
     /// Fundo da aba selecionada: destaque bem suave sobre a sidebar.
     pub selecionado: Color32,
 }
@@ -30,6 +32,27 @@ pub fn misturar(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
+/// Luminância relativa (WCAG) e razão de contraste entre duas cores.
+pub fn contraste(a: Color32, b: Color32) -> f64 {
+    let lum = |c: Color32| {
+        let f = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    };
+    let (la, lb) = (lum(a), lum(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Aproxima `cor` de `alvo` aos poucos até ter contraste de 4,5:1 com `fundo` (a cor não muda se já tem).
+fn com_contraste(cor: Color32, fundo: Color32, alvo: Color32) -> Color32 {
+    (0..=20)
+        .map(|i| misturar(cor, alvo, i as f32 / 20.0))
+        .find(|c| contraste(*c, fundo) >= 4.5)
+        .unwrap_or(alvo)
+}
+
 impl Paleta {
     pub fn de(tema: Theme, destaque: Color32) -> Self {
         let mut p = match tema {
@@ -39,10 +62,11 @@ impl Paleta {
                 janela: hex(0xFFFFFF),
                 borda: hex(0xE4E1D7),
                 texto: hex(0x1F1E1D),
-                fraco: hex(0x75736C),
+                fraco: hex(0x6A6860),
                 hover: hex(0xEAE7DD),
                 codigo: hex(0xF0EEE6),
                 destaque,
+                destaque_texto: destaque,
                 selecionado: Color32::PLACEHOLDER,
             },
             Theme::Dark => Paleta {
@@ -55,11 +79,13 @@ impl Paleta {
                 hover: hex(0x31302D),
                 codigo: hex(0x1A1A19),
                 destaque,
+                destaque_texto: destaque,
                 selecionado: Color32::PLACEHOLDER,
             },
         };
         let t = if tema == Theme::Light { 0.14 } else { 0.22 };
         p.selecionado = misturar(p.sidebar, destaque, t);
+        p.destaque_texto = com_contraste(destaque, p.fundo, p.texto);
         p
     }
 
@@ -114,7 +140,7 @@ fn visuais(tema: Theme, p: &Paleta) -> egui::Visuals {
     // Código inline: um tom só um pouco acima do fundo (o `p.codigo` escuro parecia preto no meio do texto).
     v.code_bg_color = misturar(p.fundo, p.texto, if tema == Theme::Light { 0.065 } else { 0.085 });
     v.faint_bg_color = p.hover;
-    v.hyperlink_color = p.destaque;
+    v.hyperlink_color = p.destaque_texto;
     v.selection.bg_fill = misturar(p.fundo, p.destaque, 0.35);
     v.selection.stroke = Stroke::new(1.0_f32, p.destaque);
     v.window_highlight_topmost = false;
@@ -294,4 +320,36 @@ pub fn carregar_fontes(ctx: &egui::Context) {
 
     ctx.set_fonts(fontes);
     md::familias_definidas(italico_real, base_corpo / ent, base_titulo / ent_t);
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::config::CORES;
+
+    /// WCAG AA: 4,5:1 para texto. O texto principal e o fraco sobre o fundo do documento e a barra
+    /// lateral, nos dois temas. O destaque (links) só é conferido na cor padrão.
+    #[test]
+    fn contraste_do_texto() {
+        let mut falhas = Vec::new();
+        for (nome, tema) in [("claro", Theme::Light), ("escuro", Theme::Dark)] {
+          for (cor, [r, g, b]) in CORES {
+            let p = Paleta::de(tema, Color32::from_rgb(r, g, b));
+            let pares = [
+                ("texto/fundo", p.texto, p.fundo),
+                ("texto/sidebar", p.texto, p.sidebar),
+                ("fraco/fundo", p.fraco, p.fundo),
+                ("fraco/sidebar", p.fraco, p.sidebar),
+                ("destaque_texto/fundo", p.destaque_texto, p.fundo),
+            ];
+            for (par, fg, bg) in pares {
+                let c = contraste(fg, bg);
+                if c < 4.5 {
+                    falhas.push(format!("{nome} {cor} {par}: {c:.2}"));
+                }
+            }
+          }
+        }
+        assert!(falhas.is_empty(), "abaixo de 4,5:1: {falhas:?}");
+    }
 }

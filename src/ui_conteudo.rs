@@ -266,7 +266,7 @@ impl App {
                             for c in &recentes {
                                 let nome = c.file_name().map(|n| sem_extensao(&n.to_string_lossy())).unwrap_or_default();
                                 let r = ui
-                                    .add(egui::Label::new(RichText::new(nome).color(p.destaque)).sense(Sense::click()))
+                                    .add(egui::Label::new(RichText::new(nome).color(p.destaque_texto)).sense(Sense::click()))
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(c.display().to_string());
                                 if r.clicked() {
@@ -366,7 +366,7 @@ impl App {
                                 (&mut b.consulta.palavra, "ab", "Só palavras inteiras"),
                                 (&mut b.consulta.regex, ".*", "Expressão regular"),
                             ] {
-                                let texto = RichText::new(rotulo).monospace().size(12.0).color(if *ligada { p.destaque } else { p.fraco });
+                                let texto = RichText::new(rotulo).monospace().size(12.0).color(if *ligada { p.destaque_texto } else { p.fraco });
                                 let mut botao = egui::Button::new(texto).selected(*ligada).min_size(vec2(26.0, 24.0));
                                 if !*ligada {
                                     botao = botao.frame(false);

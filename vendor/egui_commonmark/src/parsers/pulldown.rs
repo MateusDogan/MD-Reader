@@ -581,8 +581,15 @@ impl CommonMarkViewerInternal {
                 self.event_text(text, ui);
                 self.text_style.code = false;
             }
+            // Leitor MD: HTML em linha. `<br>` quebra a linha e `<kbd>` vira código; o resto aparece como texto.
             pulldown_cmark::Event::InlineHtml(text) => {
-                self.event_text(text, ui);
+                let marca = text.trim().to_ascii_lowercase().replace(' ', "");
+                match marca.as_str() {
+                    "<br>" | "<br/>" => newline(ui),
+                    "<kbd>" => self.text_style.code = true,
+                    "</kbd>" => self.text_style.code = false,
+                    _ => self.event_text(text, ui),
+                }
             }
 
             pulldown_cmark::Event::Html(text) => {

@@ -46,6 +46,7 @@ pub fn botao(ui: &mut Ui, icone: Icone, dica: &str, habilitado: bool, ativo: boo
         }
         desenhar(ui.painter(), rect.shrink(7.0), icone, cor);
     }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, habilitado, dica));
     let resp = if habilitado { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.on_hover_text(dica)
 }
@@ -192,5 +193,12 @@ pub fn botao_janela(ui: &mut Ui, tipo: Janela, altura: f32, sobre_externo: bool)
             }
         }
     }
+    let nome = match tipo {
+        Janela::Minimizar => "Minimizar",
+        Janela::Maximizar => "Maximizar",
+        Janela::Restaurar => "Restaurar",
+        Janela::Fechar => "Fechar",
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, nome));
     resp
 }

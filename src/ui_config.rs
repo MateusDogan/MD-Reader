@@ -80,7 +80,7 @@ impl App {
                     ui.add_space(10.0);
                     ui.label(RichText::new("Leitor de Markdown leve e nativo para Windows e Linux.").color(p.texto));
                     ui.add_space(8.0);
-                    ui.hyperlink_to(RichText::new("Repositório no GitHub").color(p.destaque), instalador::REPOSITORIO);
+                    ui.hyperlink_to(RichText::new("Repositório no GitHub").color(p.destaque_texto), instalador::REPOSITORIO);
                     ui.add_space(10.0);
                     ui.label(RichText::new("Para atualizar, rode no terminal:").size(12.5).color(p.fraco));
                     egui::Frame::new().fill(p.codigo).corner_radius(6.0).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
@@ -179,7 +179,7 @@ impl App {
                 let gravando = self.gravando == Some(a);
                 let texto = if gravando { "Pressione as teclas…".to_owned() } else { formatar_atalho(&ctx, &self.cfg.atalho(a)) };
                 let rotulo = if gravando {
-                    RichText::new(texto).color(p.destaque)
+                    RichText::new(texto).color(p.destaque_texto)
                 } else {
                     RichText::new(texto).monospace().color(p.texto)
                 };
