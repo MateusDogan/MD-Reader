@@ -213,3 +213,8 @@ Falta:
 2. #12 abrir a janela num Debian de verdade (Wayland); ver se o job `debian` da CI passou.
 Fora do escopo (decisão do usuário): exportar, KaTeX/Mermaid, temas extras, busca no conteúdo, assinar o `.exe`,
 interface em inglês. Distribuição só pelo git.
+
+Direção do projeto (decisão do usuário, 2026-12-09): sem mais versionamento nem releases por enquanto
+(a versão local é 0.2.1, sem tag). O plano é dar os últimos toques de design, comparar com outros leitores
+de Markdown (o que adotar e o que deixar de fora, e ideias da comunidade que eles não atendem), tornar o
+repositório público e não mexer mais. Evitar o que tem manutenção alta (o usuário se arrependeu do #24).

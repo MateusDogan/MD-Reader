@@ -583,14 +583,6 @@ mod sistema {
 
     #[cfg(test)]
     mod testes {
-    #[test]
-    fn compara_versoes() {
-        assert!(super::mais_nova("0.2.1", "0.2.0"));
-        assert!(super::mais_nova("0.10.0", "0.9.9"));
-        assert!(!super::mais_nova("0.2.0", "0.2.1"));
-        assert!(!super::mais_nova("0.2.0", "0.2.0"));
-    }
-
         use super::*;
 
         /// Registra e desregistra numa chave temporária do HKCU (não mexe nas associações de verdade).
@@ -801,6 +793,14 @@ mod sistema {
 
 #[cfg(test)]
 mod testes {
+    #[test]
+    fn compara_versoes() {
+        assert!(super::mais_nova("0.2.1", "0.2.0"));
+        assert!(super::mais_nova("0.10.0", "0.9.9"));
+        assert!(!super::mais_nova("0.2.0", "0.2.1"));
+        assert!(!super::mais_nova("0.2.0", "0.2.0"));
+    }
+
     use super::*;
 
     #[test]
