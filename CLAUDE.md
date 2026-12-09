@@ -203,7 +203,9 @@ botão de copiar caminho no topo (`Icone::Copiar`/`Check`), nomes sem `.md` (`se
 trilho dos sliders visível e atalhos exibidos como `Ctrl+,` e `Alt+←` (`formatar_atalho`).
 Conferido pelo modo de teste: configurações (aparência e atalhos), menu ☰, Voltar, botão de copiar.
 
-Falta:
-1. **#18** (só com mouse/teclado reais): borda, tela cheia, janela vindo para a frente, menu do Snap Layouts.
-   Também: a lista de atalhos nas configurações mostra só 6 linhas (rolagem sem barra visível); gravar um atalho.
-2. Opcional: issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status).
+Falta (backlog redefinido em 2026-12-09; ver tabela do README):
+1. #18 conferir à mão no Windows 11; #12 Debian.
+2. #16 árvore de pastas e #27 Ctrl+P por nome em todo o PC (via Everything/plocate/fd, sem indexador próprio).
+3. #24 só `<br>` e `<kbd>`; #28 acessibilidade básica.
+Fora do escopo (decisão do usuário): exportar, KaTeX/Mermaid, temas extras, busca no conteúdo, assinar o `.exe`,
+interface em inglês. Distribuição só pelo git.

@@ -232,12 +232,14 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 |---|---|---|
 | [#18](https://github.com/MateusDogan/MD-Reader/issues/18) | P2 | Conferir à mão no Windows 11: bordas, tela cheia, janela vindo para a frente, Snap Layouts e gravação de atalhos |
 | [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar de verdade, Wayland, CI em `debian:12` e pacote `.deb` |
-| [#14](https://github.com/MateusDogan/MD-Reader/issues/14) | P4 | Exportar para HTML/PDF e imprimir |
+| [#27](https://github.com/MateusDogan/MD-Reader/issues/27) | P3 | `Ctrl+P`: abrir arquivo por nome em todo o PC (Everything, `plocate` ou `fd`) |
 | [#16](https://github.com/MateusDogan/MD-Reader/issues/16) | P4 | Árvore da pasta na barra lateral |
-| [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | Renderizar HTML básico dentro do Markdown |
+| [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | HTML básico no Markdown (só `<br>` e `<kbd>`) |
+| [#28](https://github.com/MateusDogan/MD-Reader/issues/28) | P4 | Acessibilidade básica: contraste, nomes para leitores de tela e teclado |
 
-Ideias ainda sem issue: `Ctrl+P` para abrir arquivo por nome, busca na pasta, barra de status,
-assinar o `.exe`, aviso de versão nova, interface em inglês e acessibilidade.
+Fora do escopo, por decisão: exportar (HTML/PDF/imprimir), fórmulas e diagramas, temas extras,
+busca no conteúdo das pastas, assinar o `.exe` e interface em inglês. A distribuição é pelo git.
+Ainda sem issue: barra de status e aviso de versão nova (baixa prioridade).
 
 ## Licença
 
