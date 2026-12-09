@@ -69,8 +69,14 @@ ou instale [a partir do código](#compilar).
 - Front-matter YAML mostrado como uma tabelinha no topo.
 - Imagens locais com caminho relativo (png, jpg, gif, webp, bmp, svg).
 - Links relativos: `outro.md` abre numa aba nova; `#secao` rola até o título.
-- Busca (`Ctrl+F`) com contagem e destaque; sumário dos títulos (`Ctrl+Shift+O`) que marca a seção visível.
+- Busca (`Ctrl+F`) com contagem e destaque, também em linhas com código e links, e opções de maiúsculas (`Aa`), palavra inteira (`ab`) e expressão regular (`.*`); sumário dos títulos (`Ctrl+Shift+O`) que marca a seção visível.
 - Zoom do texto (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`).
+- Alertas do GitHub (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`, também `[!NOTA]`, `[!DICA]` etc.).
+- Ver o Markdown cru (`Ctrl+U`) e copiar o link de um título pelo botão `#` ao lado dele.
+- Teclas de leitura: `j`/`k` e setas, `Espaço`/`Shift+Espaço`, `PageUp`/`PageDown`, `g`/`Home` e `G`/`End`.
+- Arquivos fora do UTF-8 (UTF-16, Windows-1252) abrem convertidos, com a codificação indicada no topo.
+- Documentos grandes: só as seções perto da tela são desenhadas.
+- Janela "Sobre" (`F1`). No Windows 11: cantos arredondados, sombra e Snap Layouts no botão de maximizar.
 - Modo foco (`F11`): só o texto, em tela cheia (opcional). Encostar o mouse no alto mostra uma barra para sair.
 
 **Abas e arquivos**
@@ -107,6 +113,8 @@ Os padrões abaixo podem ser trocados em Configurações → Atalhos.
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Aumentar / diminuir / tamanho padrão do texto |
 | `Ctrl+E` | Abrir no editor externo |
 | `Ctrl+,` | Configurações |
+| `F1` | Sobre |
+| `Ctrl+U` | Ver o Markdown cru |
 | `Ctrl+D` | Fechar o programa |
 
 Fixos:
@@ -235,11 +243,6 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | # | Prioridade | Pendência |
 |---|---|---|
 | [#18](https://github.com/MateusDogan/MD-Reader/issues/18) | P2 | Checklist de testes manuais da interface |
-| [#19](https://github.com/MateusDogan/MD-Reader/issues/19) | P3 | Janela sem decoração no Windows 11: Snap Layouts, sombra e cantos |
-| [#20](https://github.com/MateusDogan/MD-Reader/issues/20) | P3 | Busca: destacar ocorrências em linhas com código, links ou HTML |
-| [#21](https://github.com/MateusDogan/MD-Reader/issues/21) | P3 | Abrir arquivos que não estão em UTF-8 |
-| [#22](https://github.com/MateusDogan/MD-Reader/issues/22) | P3 | Desempenho em documentos muito grandes |
-| [#23](https://github.com/MateusDogan/MD-Reader/issues/23) | P3 | Ícone no executável do Windows e tela Sobre |
 | [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar de verdade, Wayland, CI em `debian:12` e pacote `.deb` |
 | [#14](https://github.com/MateusDogan/MD-Reader/issues/14) | P4 | Exportar para HTML/PDF e imprimir |
 | [#15](https://github.com/MateusDogan/MD-Reader/issues/15) | P4 | Fórmulas (KaTeX) e diagramas Mermaid |
