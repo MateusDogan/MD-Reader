@@ -11,12 +11,25 @@ pub fn rule(ui: &mut Ui, end_line: bool) {
 
 #[inline]
 pub fn soft_break(ui: &mut Ui) {
-    ui.label(" ");
+    // Leitor MD: o espaço com a mesma altura de linha do texto, para não mudar a linha.
+    if crate::misc::familias_prontas() {
+        let corpo = crate::misc::tamanho_corpo(ui);
+        let fonte = egui::FontId::new(corpo, egui::FontFamily::Name(crate::misc::FAMILIA_TEXTO.into()));
+        ui.label(RichText::new(" ").font(fonte).line_height(Some(crate::misc::altura_linha(ui))));
+    } else {
+        ui.label(" ");
+    }
 }
 
 #[inline]
 pub fn newline(ui: &mut Ui) {
     ui.label("\n");
+    // Leitor MD: a linha nova começa com a altura de uma linha de texto. Sem isso, ela herdaria
+    // a altura da linha anterior (um título, por exemplo) e o texto ficaria mais baixo que os
+    // marcadores de lista e o código inline.
+    if crate::misc::familias_prontas() {
+        ui.set_row_height(crate::misc::altura_linha(ui));
+    }
 }
 
 pub fn bullet_point(ui: &mut Ui) {
@@ -24,11 +37,8 @@ pub fn bullet_point(ui: &mut Ui) {
         egui::vec2(width_body_space(ui) * 4.0, height_body(ui)),
         Sense::hover(),
     );
-    ui.painter().circle_filled(
-        rect.center(),
-        rect.height() / 6.0,
-        ui.visuals().strong_text_color(),
-    );
+    let (centro, raio) = marcador(ui, rect);
+    ui.painter().circle_filled(centro, raio, ui.visuals().strong_text_color());
 }
 
 pub fn bullet_point_hollow(ui: &mut Ui) {
@@ -36,12 +46,24 @@ pub fn bullet_point_hollow(ui: &mut Ui) {
         egui::vec2(width_body_space(ui) * 4.0, height_body(ui)),
         Sense::hover(),
     );
+    let (centro, raio) = marcador(ui, rect);
     ui.painter().circle(
-        rect.center(),
-        rect.height() / 6.0,
+        centro,
+        raio,
         egui::Color32::TRANSPARENT,
-        egui::Stroke::new(0.6_f32, ui.visuals().strong_text_color()),
+        egui::Stroke::new(1.0_f32, ui.visuals().strong_text_color()),
     );
+}
+
+/// Leitor MD: centro e raio do marcador de lista. O centro fica no meio da altura do "x"
+/// (como o "•" das fontes), e não no meio da linha, que fica acima das letras minúsculas.
+fn marcador(ui: &Ui, rect: egui::Rect) -> (egui::Pos2, f32) {
+    if !crate::misc::familias_prontas() {
+        return (rect.center(), rect.height() / 6.0);
+    }
+    let corpo = crate::misc::tamanho_corpo(ui);
+    let base = rect.top() + rect.height() * crate::misc::linha_de_base(false);
+    (egui::pos2(rect.center().x, base - corpo * 0.27), corpo * 0.18)
 }
 
 pub fn number_point(ui: &mut Ui, number: &str) {
@@ -78,7 +100,9 @@ pub fn footnote(ui: &mut Ui, text: &str) {
 }
 
 fn height_body(ui: &Ui) -> f32 {
-    ui.text_style_height(&TextStyle::Body)
+    // Leitor MD: marcadores de lista com a mesma altura das linhas de texto (entrelinha),
+    // para ficarem centralizados na linha.
+    crate::misc::altura_linha(ui)
 }
 
 fn width_body_space(ui: &Ui) -> f32 {

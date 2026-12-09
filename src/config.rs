@@ -23,10 +23,11 @@ pub enum Acao {
     ZoomMenos,
     ZoomPadrao,
     AbrirNoEditor,
+    ModoFoco,
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 16] = [
+    pub const TODAS: [Acao; 17] = [
         Acao::Abrir,
         Acao::FecharAba,
         Acao::Recarregar,
@@ -43,6 +44,7 @@ impl Acao {
         Acao::ZoomMenos,
         Acao::ZoomPadrao,
         Acao::AbrirNoEditor,
+        Acao::ModoFoco,
     ];
 
     pub fn nome(self) -> &'static str {
@@ -63,6 +65,7 @@ impl Acao {
             Acao::ZoomMenos => "Diminuir o texto",
             Acao::ZoomPadrao => "Tamanho padrão do texto",
             Acao::AbrirNoEditor => "Abrir no editor",
+            Acao::ModoFoco => "Modo foco",
         }
     }
 
@@ -86,6 +89,7 @@ impl Acao {
             Acao::ZoomMenos => ctrl(Key::Minus),
             Acao::ZoomPadrao => ctrl(Key::Num0),
             Acao::AbrirNoEditor => ctrl(Key::E),
+            Acao::ModoFoco => KeyboardShortcut::new(Modifiers::NONE, Key::F11),
         }
     }
 }
@@ -131,6 +135,10 @@ pub struct Config {
     pub sumario_aberto: bool,
     /// Reabrir as abas da última sessão ao iniciar.
     pub restaurar_sessao: bool,
+    /// O modo foco também põe a janela em tela cheia.
+    pub foco_tela_cheia: bool,
+    /// Fechar a última aba com o atalho (Ctrl+W) fecha o programa.
+    pub fechar_com_ultima_aba: bool,
     /// Comando do editor externo (Ctrl+E). Vazio = Bloco de Notas / xdg-open.
     pub editor: String,
     /// Arquivos abertos recentemente (o mais novo primeiro).
@@ -149,6 +157,8 @@ impl Default for Config {
             sidebar_aberta: true,
             sumario_aberto: false,
             restaurar_sessao: true,
+            foco_tela_cheia: true,
+            fechar_com_ultima_aba: true,
             editor: "code".to_owned(),
             recentes: Vec::new(),
             atalhos: BTreeMap::new(),

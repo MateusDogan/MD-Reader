@@ -149,34 +149,146 @@ fn visuais(tema: Theme, p: &Paleta) -> egui::Visuals {
     v
 }
 
-/// Usa a fonte de interface do sistema (Segoe UI no Windows; Inter, Noto ou DejaVu no Linux).
+/// Fonte proporcional do sistema, com as variantes: normal, semibold, negrito, itálico e
+/// negrito itálico (vazio = a variante não existe nesse conjunto).
+const PROPORCIONAIS: [[&str; 5]; 5] = [
+    [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\seguisb.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\segoeuii.ttf",
+        r"C:\Windows\Fonts\segoeuiz.ttf",
+    ],
+    [
+        "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+        "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf",
+        "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
+        "/usr/share/fonts/opentype/inter/Inter-Italic.otf",
+        "/usr/share/fonts/opentype/inter/Inter-BoldItalic.otf",
+    ],
+    [
+        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+        "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf",
+        "/usr/share/fonts/truetype/inter/Inter-Bold.ttf",
+        "/usr/share/fonts/truetype/inter/Inter-Italic.ttf",
+        "/usr/share/fonts/truetype/inter/Inter-BoldItalic.ttf",
+    ],
+    [
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+    ],
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+    ],
+];
+
+const MONO: [&str; 5] = [
+    r"C:\Windows\Fonts\CascadiaMono.ttf",
+    r"C:\Windows\Fonts\consola.ttf",
+    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+];
+
+/// Proporções verticais de uma fonte como o egui as usa. O "tamanho" da fonte no egui é o em
+/// (`units_per_em`): a Segoe UI em 15 tem subida de 16,2 px e linha de 19,9 px.
+#[derive(Clone, Copy)]
+struct Metricas {
+    /// Subida (ascent), em frações do tamanho.
+    subida: f32,
+    /// Altura natural da linha (subida + descida + espaço entre linhas), em frações do tamanho.
+    altura: f32,
+}
+
+fn metricas(bytes: &[u8]) -> Metricas {
+    use ab_glyph::Font;
+    let padrao = Metricas { subida: 1.0, altura: 1.3 };
+    let Ok(f) = ab_glyph::FontRef::try_from_slice(bytes) else { return padrao };
+    let Some(em) = f.units_per_em().filter(|e| *e > 0.0) else { return padrao };
+    let (sobe, desce, folga) = (f.ascent_unscaled(), f.descent_unscaled(), f.line_gap_unscaled());
+    Metricas { subida: sobe / em, altura: (sobe - desce + folga) / em }
+}
+
+/// Lê o arquivo e o mantém na memória até o fim do programa (as fontes nunca são
+/// descarregadas), para várias famílias usarem os mesmos bytes sem cópia.
+fn ler(caminho: &str) -> Option<&'static [u8]> {
+    if caminho.is_empty() {
+        return None;
+    }
+    std::fs::read(caminho).ok().map(|b| &*Box::leak(b.into_boxed_slice()))
+}
+
+/// Usa a fonte de interface do sistema (Segoe UI no Windows; Inter, Noto ou DejaVu no Linux) e
+/// monta as famílias do texto Markdown: corpo, negrito, itálico, títulos (semibold) e código.
 /// As fontes embutidas do egui continuam como reserva, para símbolos e emojis.
 pub fn carregar_fontes(ctx: &egui::Context) {
-    let proporcionais = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
-    let mono = [
-        r"C:\Windows\Fonts\CascadiaMono.ttf",
-        r"C:\Windows\Fonts\consola.ttf",
-        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    ];
+    use egui_commonmark_backend::misc as md;
+
     let mut fontes = FontDefinitions::default();
-    let mut instalar = |nome: &str, caminhos: &[&str], familia: FontFamily, tweak: FontTweak| {
-        if let Some(bytes) = caminhos.iter().find_map(|c| std::fs::read(c).ok()) {
-            fontes.font_data.insert(nome.to_owned(), Arc::new(FontData::from_owned(bytes).tweak(tweak)));
-            fontes.families.entry(familia).or_default().insert(0, nome.to_owned());
-        }
+    let reserva_prop = fontes.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let reserva_mono = fontes.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let embutida = |familia: &[String]| -> &'static [u8] {
+        let dados = familia.first().and_then(|n| fontes.font_data.get(n)).map(|d| d.font.to_vec()).unwrap_or_default();
+        Box::leak(dados.into_boxed_slice())
     };
-    instalar("sistema", &proporcionais, FontFamily::Proportional, FontTweak::default());
-    // O egui centraliza fontes diferentes na mesma linha; como a mono tem proporções diferentes
-    // da proporcional, o código inline ficava acima da linha de base do texto. Desce a mono.
-    instalar("sistema_mono", &mono, FontFamily::Monospace, FontTweak { baseline_offset_factor: 0.11, ..Default::default() });
+
+    // O primeiro conjunto cujo arquivo normal existe; as variantes que faltarem usam a mais próxima.
+    let conjunto = PROPORCIONAIS.iter().find_map(|c| {
+        let normal = ler(c[0])?;
+        Some([Some(normal), ler(c[1]), ler(c[2]), ler(c[3]), ler(c[4])])
+    });
+    let normal = conjunto.and_then(|c| c[0]).unwrap_or_else(|| embutida(&reserva_prop));
+    let semibold = conjunto.and_then(|c| c[1].or(c[2])).unwrap_or(normal);
+    let negrito = conjunto.and_then(|c| c[2].or(c[1])).unwrap_or(normal);
+    let italico = conjunto.and_then(|c| c[3]);
+    let negrito_italico = conjunto.and_then(|c| c[4]).or(italico).unwrap_or(negrito);
+    let italico_real = italico.is_some();
+    let italico = italico.unwrap_or(normal);
+    let mono = MONO.iter().find_map(|c| ler(c)).unwrap_or_else(|| embutida(&reserva_mono));
+
+    let mut instalar = |nome: &str, bytes: &'static [u8], familia: FontFamily, reserva: &[String], descer: f32| {
+        let tweak = FontTweak { y_offset_factor: descer, ..Default::default() };
+        fontes.font_data.insert(nome.to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
+        let mut lista = vec![nome.to_owned()];
+        lista.extend(reserva.iter().filter(|n| *n != nome).cloned());
+        fontes.families.insert(familia, lista);
+    };
+
+    // Interface: as fontes do sistema na frente das embutidas, sem ajuste.
+    instalar("sistema", normal, FontFamily::Proportional, &reserva_prop, 0.0);
+    instalar("sistema_mono", mono, FontFamily::Monospace, &reserva_mono, 0.0);
+
+    // Markdown: a linha tem `ENTRELINHA × tamanho`; desce o texto metade da sobra para ele
+    // ficar no meio da linha (o egui o desenharia colado no topo).
+    let meia_sobra = |m: Metricas, entrelinha: f32| (entrelinha - m.altura) / 2.0;
+    let (ent, ent_t) = (md::ENTRELINHA, md::ENTRELINHA_TITULO);
+    let familia = |n: &str| FontFamily::Name(n.into());
+    instalar("md-texto", normal, familia(md::FAMILIA_TEXTO), &reserva_prop, meia_sobra(metricas(normal), ent));
+    instalar("md-negrito", negrito, familia(md::FAMILIA_NEGRITO), &reserva_prop, meia_sobra(metricas(negrito), ent));
+    instalar("md-italico", italico, familia(md::FAMILIA_ITALICO), &reserva_prop, meia_sobra(metricas(italico), ent));
+    let m_ni = metricas(negrito_italico);
+    instalar("md-negrito-italico", negrito_italico, familia(md::FAMILIA_NEGRITO_ITALICO), &reserva_prop, meia_sobra(m_ni, ent));
+    instalar("md-titulo", semibold, familia(md::FAMILIA_TITULO), &reserva_prop, meia_sobra(metricas(semibold), ent_t));
+
+    // Linha de base a partir do topo da linha, em múltiplos do tamanho do texto.
+    let base_corpo = meia_sobra(metricas(normal), ent) + metricas(normal).subida;
+    let base_titulo = meia_sobra(metricas(semibold), ent_t) + metricas(semibold).subida;
+    // Código inline (menor, `ESCALA_CODIGO` × texto): desce até a linha de base do texto em volta.
+    let m_mono = metricas(mono);
+    let descer_mono = |base: f32| base / md::ESCALA_CODIGO - m_mono.subida;
+    instalar("md-mono", mono, familia(md::FAMILIA_MONO), &reserva_mono, descer_mono(base_corpo));
+    instalar("md-mono-titulo", mono, familia(md::FAMILIA_MONO_TITULO), &reserva_mono, descer_mono(base_titulo));
+    // Blocos de código: linha de `ENTRELINHA_BLOCO × tamanho`, com o texto no meio.
+    let descer_bloco = meia_sobra(m_mono, md::ENTRELINHA_BLOCO);
+    instalar("md-mono-bloco", mono, familia(md::FAMILIA_MONO_BLOCO), &reserva_mono, descer_bloco);
+
     ctx.set_fonts(fontes);
+    md::familias_definidas(italico_real, base_corpo / ent, base_titulo / ent_t);
 }

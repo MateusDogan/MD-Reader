@@ -343,7 +343,17 @@ impl List {
 
         let len = self.items.len();
         if let Some(item) = self.items.last_mut() {
-            ui.label(" ".repeat((len - 1) * options.indentation_spaces));
+            // Leitor MD: recuo com espaço (um rótulo de espaços mudava a altura da linha e
+            // desalinhava o marcador do texto) e linha com a altura do texto.
+            if egui_commonmark_backend::misc::familias_prontas() {
+                ui.set_row_height(egui_commonmark_backend::misc::altura_linha(ui));
+                if len > 1 {
+                    let espaco = ui.fonts(|f| f.glyph_width(&egui::TextStyle::Body.resolve(ui.style()), ' '));
+                    ui.add_space(espaco * ((len - 1) * options.indentation_spaces) as f32);
+                }
+            } else {
+                ui.label(" ".repeat((len - 1) * options.indentation_spaces));
+            }
 
             if let Some(number) = &mut item.current_number {
                 number_point(ui, &number.to_string());

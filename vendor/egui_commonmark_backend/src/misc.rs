@@ -1,5 +1,6 @@
 use crate::alerts::AlertBundle;
-use egui::{text::LayoutJob, RichText, TextStyle, Ui};
+use egui::{text::LayoutJob, FontFamily, FontId, RichText, TextStyle, Ui};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::collections::HashMap;
 
 use crate::pulldown::ScrollableCache;
@@ -117,8 +118,133 @@ pub struct Style {
     pub code: bool,
 }
 
+// ---------------------------------------------------------------- Leitor MD: tipografia
+//
+// O app define estas famílias de fonte (corpo, negrito, itálico, títulos e código inline)
+// e avisa por `familias_definidas`. Cada família tem um `FontTweak` que centraliza o texto
+// na linha mais alta (`ENTRELINHA`), como o "half-leading" do CSS, e o código inline é
+// deslocado para ficar na mesma linha de base do texto em volta.
+
+pub const FAMILIA_TEXTO: &str = "leitor-texto";
+pub const FAMILIA_NEGRITO: &str = "leitor-negrito";
+pub const FAMILIA_ITALICO: &str = "leitor-italico";
+pub const FAMILIA_NEGRITO_ITALICO: &str = "leitor-negrito-italico";
+pub const FAMILIA_TITULO: &str = "leitor-titulo";
+pub const FAMILIA_MONO: &str = "leitor-mono";
+pub const FAMILIA_MONO_TITULO: &str = "leitor-mono-titulo";
+pub const FAMILIA_MONO_BLOCO: &str = "leitor-mono-bloco";
+
+/// Altura da linha do texto corrido, em múltiplos do tamanho da fonte.
+pub const ENTRELINHA: f32 = 1.6;
+/// Altura da linha dos títulos.
+pub const ENTRELINHA_TITULO: f32 = 1.4;
+/// Altura da linha nos blocos de código.
+pub const ENTRELINHA_BLOCO: f32 = 1.5;
+/// Tamanho dos títulos H1…H6 em relação ao corpo do texto.
+pub const ESCALA_TITULOS: [f32; 6] = [1.85, 1.45, 1.22, 1.08, 1.0, 0.92];
+/// Tamanho do código inline em relação ao texto em volta.
+pub const ESCALA_CODIGO: f32 = 0.9;
+
+static FAMILIAS_PRONTAS: AtomicBool = AtomicBool::new(false);
+static ITALICO_REAL: AtomicBool = AtomicBool::new(false);
+// Posição da linha de base dentro da linha (fração da altura da linha), corpo e títulos.
+static BASE_CORPO: AtomicU32 = AtomicU32::new(0);
+static BASE_TITULO: AtomicU32 = AtomicU32::new(0);
+
+/// Chamada pelo app depois de definir as famílias acima. `italico_real` diz se há um
+/// arquivo de fonte itálica (senão o egui inclina a fonte normal). `base_corpo` e
+/// `base_titulo` dizem onde fica a linha de base dentro de uma linha (0 = topo, 1 = fundo).
+pub fn familias_definidas(italico_real: bool, base_corpo: f32, base_titulo: f32) {
+    ITALICO_REAL.store(italico_real, Ordering::Relaxed);
+    BASE_CORPO.store(base_corpo.to_bits(), Ordering::Relaxed);
+    BASE_TITULO.store(base_titulo.to_bits(), Ordering::Relaxed);
+    FAMILIAS_PRONTAS.store(true, Ordering::Relaxed);
+}
+
+/// Linha de base como fração da altura da linha (`titulo` = dentro de um título).
+pub fn linha_de_base(titulo: bool) -> f32 {
+    let v = if titulo { &BASE_TITULO } else { &BASE_CORPO };
+    f32::from_bits(v.load(Ordering::Relaxed))
+}
+
+pub fn familias_prontas() -> bool {
+    FAMILIAS_PRONTAS.load(Ordering::Relaxed)
+}
+
+/// Tamanho do corpo do texto (TextStyle::Body).
+pub fn tamanho_corpo(ui: &Ui) -> f32 {
+    ui.style().text_styles.get(&TextStyle::Body).map_or(14.0, |d| d.size)
+}
+
+/// Altura de uma linha do texto corrido.
+pub fn altura_linha(ui: &Ui) -> f32 {
+    if familias_prontas() {
+        tamanho_corpo(ui) * ENTRELINHA
+    } else {
+        ui.text_style_height(&TextStyle::Body)
+    }
+}
+
 impl Style {
     pub fn to_richtext(&self, ui: &Ui, text: &str) -> RichText {
+        self.montar(ui, text, true)
+    }
+
+    /// Como `to_richtext`, mas o código sai sem o fundo do egui (o parser desenha o fundo
+    /// arredondado por conta própria).
+    pub fn to_richtext_sem_fundo(&self, ui: &Ui, text: &str) -> RichText {
+        self.montar(ui, text, false)
+    }
+
+    fn montar(&self, ui: &Ui, text: &str, fundo_codigo: bool) -> RichText {
+        if !familias_prontas() {
+            return self.to_richtext_original(ui, text);
+        }
+        let corpo = tamanho_corpo(ui);
+        let italico_real = ITALICO_REAL.load(Ordering::Relaxed);
+        let (tamanho, entrelinha, familia) = match self.heading {
+            Some(nivel) => {
+                let t = corpo * ESCALA_TITULOS[(nivel as usize).min(5)];
+                let f = if self.code { FAMILIA_MONO_TITULO } else { FAMILIA_TITULO };
+                (t, ENTRELINHA_TITULO, f)
+            }
+            None => {
+                let f = if self.code {
+                    FAMILIA_MONO
+                } else {
+                    match (self.strong, self.emphasis && italico_real) {
+                        (true, true) => FAMILIA_NEGRITO_ITALICO,
+                        (true, false) => FAMILIA_NEGRITO,
+                        (false, true) => FAMILIA_ITALICO,
+                        (false, false) => FAMILIA_TEXTO,
+                    }
+                };
+                (corpo, ENTRELINHA, f)
+            }
+        };
+        let tamanho_fonte = if self.code { tamanho * ESCALA_CODIGO } else { tamanho };
+        let mut texto = RichText::new(text)
+            .font(FontId::new(tamanho_fonte, FontFamily::Name(familia.into())))
+            .line_height(Some(tamanho * entrelinha));
+
+        if self.heading.is_some() || self.strong {
+            texto = texto.strong();
+        }
+        if self.quote {
+            texto = texto.weak();
+        }
+        if self.emphasis && (self.heading.is_some() || !italico_real) {
+            texto = texto.italics();
+        }
+        // O riscado é desenhado pelo parser (`texto_riscado`): o do egui ficaria acima do
+        // texto, porque o texto é descido visualmente para o meio da linha.
+        if self.code && fundo_codigo {
+            texto = texto.code();
+        }
+        texto
+    }
+
+    fn to_richtext_original(&self, ui: &Ui, text: &str) -> RichText {
         let mut text = RichText::new(text);
 
         if let Some(level) = self.heading {
@@ -280,6 +406,13 @@ impl CodeBlock {
                 };
 
                 job.wrap.max_width = wrap_width;
+                // Leitor MD: entrelinha nos blocos de código, com o texto no meio da linha.
+                if familias_prontas() {
+                    for secao in &mut job.sections {
+                        secao.format.line_height = Some(secao.format.font_id.size * ENTRELINHA_BLOCO);
+                        secao.format.font_id.family = FontFamily::Name(FAMILIA_MONO_BLOCO.into());
+                    }
+                }
                 ui.fonts(|f| f.layout_job(job))
             };
 

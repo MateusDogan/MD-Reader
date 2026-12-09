@@ -3,9 +3,11 @@
 mod config;
 mod historico;
 mod icones;
+mod instalador;
 mod instancia;
 mod markdown;
 mod recentes;
+mod roteiro;
 mod sintaxe;
 mod tema;
 
@@ -25,6 +27,7 @@ use std::{
     fs,
     borrow::Cow,
     cell::RefCell,
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Receiver},
@@ -201,6 +204,39 @@ fn texto_cortado(ui: &Ui, texto: &str, fonte: FontId, cor: Color32, largura: f32
     ui.fonts(|f| f.layout_job(job))
 }
 
+/// Desenha uma aba da barra lateral. `fechar`: `Some(sobre)` mostra o botão de fechar
+/// (`sobre` = o mouse está em cima dele).
+#[allow(clippy::too_many_arguments)]
+fn pintar_aba(
+    ui: &Ui,
+    pintor: &egui::Painter,
+    p: &Paleta,
+    d: &Documento,
+    rect: egui::Rect,
+    fundo: Color32,
+    ativa: bool,
+    fechar: Option<bool>,
+) {
+    pintor.rect_filled(rect, 9.0, fundo);
+    let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(14.0, 16.0));
+    icones::desenhar(pintor, r_icone, Icone::Documento, if ativa { p.destaque } else { p.fraco });
+
+    let x0 = rect.left() + 36.0;
+    let largura_texto = rect.right() - x0 - if fechar.is_some() { 34.0 } else { 10.0 };
+    let nome = texto_cortado(ui, &d.titulo(), FontId::proportional(14.0), p.texto, largura_texto);
+    let pasta = texto_cortado(ui, &d.nome_da_pasta(), FontId::proportional(11.5), p.fraco, largura_texto);
+    pintor.galley(egui::pos2(x0, rect.top() + 7.0), nome, p.texto);
+    pintor.galley(egui::pos2(x0, rect.top() + 27.0), pasta, p.fraco);
+
+    if let Some(sobre_x) = fechar {
+        let r_fechar = egui::Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(22.0, 22.0));
+        if sobre_x {
+            pintor.rect_filled(r_fechar, 6.0, tema::misturar(fundo_ou(fundo, p.sidebar), p.texto, 0.1));
+        }
+        icones::desenhar(pintor, r_fechar.shrink(6.0), Icone::Fechar, if sobre_x { p.texto } else { p.fraco });
+    }
+}
+
 /// Linha de menu: texto à esquerda e atalho (apagado) à direita.
 fn item_menu(ui: &mut Ui, texto: &str, atalho: &str) -> bool {
     let largura = ui.available_width().max(230.0);
@@ -236,7 +272,7 @@ struct App {
     ativa: usize,
     titulo_atual: String,
     /// Arquivos enviados por outras execuções do programa (duplo clique no Explorer).
-    externos: Option<Receiver<Vec<PathBuf>>>,
+    externos: Option<Receiver<instancia::Pedido>>,
     proximo_id: u64,
     /// Ordem de uso recente das abas, para o Ctrl+Tab.
     recentes: Recentes,
@@ -259,11 +295,37 @@ struct App {
     busca: Option<Busca>,
     /// Ocorrências da busca na aba ativa.
     ocorrencias: Vec<Ocorrencia>,
-    /// Aba sendo arrastada na sidebar (índice de origem).
-    arrasto: Option<usize>,
+    /// Aba sendo arrastada na sidebar.
+    arrasto: Option<Arrasto>,
+    /// Animação da lista de abas: para cada aba (por id), o lugar dela no último quadro e o
+    /// deslocamento na tela em relação a esse lugar.
+    anim_abas: HashMap<u64, (usize, f32)>,
+    /// Quadro em que a lista de abas foi desenhada pela última vez.
+    quadro_abas: u64,
+    /// Aba que acabou de ser solta e ainda desliza até o lugar (desenhada por cima das outras).
+    assentando: Option<u64>,
+    /// Modo foco: só o texto, sem barra lateral, topo nem sumário.
+    foco: bool,
     /// Arquivos pedidos em menus desenhados com `&self` (abertos no fim do quadro).
     abrir_pendentes: RefCell<Vec<PathBuf>>,
+    /// Modo de teste (`LEITOR_ROTEIRO` / `LEITOR_CAPTURA`): não restaura nem salva nada.
+    roteiro: Option<roteiro::Roteiro>,
+    /// Rodando no modo de teste (o roteiro sai de `roteiro` enquanto um passo é executado).
+    teste: bool,
 }
+
+/// Aba sendo arrastada na barra lateral.
+#[derive(Clone, Copy)]
+struct Arrasto {
+    /// Lugar da aba na lista quando o arrasto começou.
+    origem: usize,
+    /// Distância entre o ponto em que a aba foi pega e o topo dela.
+    pega: f32,
+}
+
+/// Altura de uma aba na barra lateral e a distância entre o topo de uma e o da próxima.
+const ALTURA_ABA: f32 = 48.0;
+const PASSO_ABA: f32 = 50.0;
 
 #[derive(Default)]
 struct Busca {
@@ -292,8 +354,9 @@ impl App {
         // O zoom do egui (Ctrl+= / Ctrl+-) aumentaria a interface toda; aqui só o texto muda.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let cfg: Config = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_CONFIG)).unwrap_or_default();
-        let mut app = Self { cfg, ..Default::default() };
-        if app.cfg.restaurar_sessao {
+        let roteiro = roteiro::Roteiro::do_ambiente();
+        let mut app = Self { cfg, teste: roteiro.is_some(), roteiro, ..Default::default() };
+        if app.cfg.restaurar_sessao && !app.teste {
             let sessao: Sessao = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_SESSAO)).unwrap_or_default();
             for (c, y) in &sessao.arquivos {
                 let p = PathBuf::from(c);
@@ -369,14 +432,14 @@ impl App {
         }
     }
 
+    /// Move a aba `de` para o lugar `para` da lista.
     fn mover_aba(&mut self, de: usize, para: usize) {
-        if de >= self.docs.len() {
+        if de >= self.docs.len() || de == para {
             return;
         }
         let id_ativa = self.docs.get(self.ativa).map(|d| d.id);
         let d = self.docs.remove(de);
-        let para = if para > de { para - 1 } else { para }.min(self.docs.len());
-        self.docs.insert(para, d);
+        self.docs.insert(para.min(self.docs.len()), d);
         if let Some(i) = id_ativa.and_then(|id| self.indice_do_id(id)) {
             self.ativa = i;
         }
@@ -480,8 +543,15 @@ impl App {
             Acao::FecharAba => {
                 // Durante o ciclo, fecha a aba destacada no painel (como no Firefox).
                 let alvo = self.destacada().unwrap_or(self.ativa);
+                let ultima = self.docs.len() <= 1;
                 self.fechar(alvo);
+                // Fechou a última aba (ou não havia nenhuma): fecha o programa. A aba sai da
+                // sessão antes, para não voltar na próxima vez.
+                if ultima && self.cfg.fechar_com_ultima_aba {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
+            Acao::ModoFoco => self.alternar_foco(ctx),
             Acao::Recarregar => self.recarregar_ativa(ctx),
             Acao::AlternarSidebar => self.cfg.sidebar_aberta = !self.cfg.sidebar_aberta,
             Acao::Voltar => self.navegar(true),
@@ -507,6 +577,19 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Entra ou sai do modo foco (e da tela cheia, se a opção estiver ligada).
+    fn alternar_foco(&mut self, ctx: &egui::Context) {
+        self.foco = !self.foco;
+        // No modo de teste a janela não vai para a tela cheia (cobriria a tela de quem usa o PC).
+        if self.cfg.foco_tela_cheia && !self.teste {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.foco));
+        }
+        if self.foco {
+            let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+            self.aviso = Some((format!("Modo foco: {atalho} ou Esc para sair"), ctx.input(|i| i.time)));
         }
     }
 
@@ -542,6 +625,16 @@ impl App {
             } else if !ctx.input(|i| i.modifiers.command) {
                 self.confirmar_ciclo();
             }
+        }
+
+        // Esc sai do modo foco (se não houver busca nem configurações abertas, que usam o Esc).
+        if self.foco
+            && self.ciclo.is_none()
+            && self.busca.is_none()
+            && !self.config_aberta
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.alternar_foco(ctx);
         }
 
         // Ctrl+Tab já foi separado em `raw_input_hook` (antes do egui ver a tecla).
@@ -708,6 +801,59 @@ impl App {
             acoes.push(Acao::AlternarSidebar);
             fechar(ui);
         }
+        if item_menu(ui, "Modo foco", &atalho(Acao::ModoFoco)) {
+            acoes.push(Acao::ModoFoco);
+            fechar(ui);
+        }
+    }
+
+    /// No modo foco o topo some. Encostar o mouse no alto da janela mostra uma barra pequena
+    /// com o nome do arquivo e o botão para sair (fora da tela cheia, ela também move a janela).
+    fn barra_foco(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let id = egui::Id::new("barra_foco");
+        let pos = ctx.input(|i| i.pointer.hover_pos());
+        let ultima = ctx.memory(|m| m.area_rect(id));
+        let perto = pos.is_some_and(|pos| pos.y <= 8.0 || ultima.is_some_and(|r| r.expand(16.0).contains(pos)));
+        let t = ctx.animate_bool_with_time(id.with("visivel"), perto, 0.15);
+        if t == 0.0 {
+            return;
+        }
+        let titulo = self.docs.get(self.ativa).map_or_else(|| "Leitor MD".to_owned(), |d| d.titulo());
+        let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+        let tela_cheia = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let mut sair = false;
+        egui::Area::new(id)
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 12.0 * t - 4.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.set_opacity(t);
+                egui::Frame::new()
+                    .fill(p.janela)
+                    .stroke(Stroke::new(1.0_f32, p.borda))
+                    .corner_radius(10.0)
+                    .shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(40) })
+                    .inner_margin(Margin { left: 14, right: 6, top: 5, bottom: 5 })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let nome = ui.add(
+                                egui::Label::new(RichText::new(&titulo).color(p.texto).size(13.5))
+                                    .selectable(false)
+                                    .sense(Sense::click_and_drag()),
+                            );
+                            if !tela_cheia {
+                                tratar_arrasto(ctx, &nome);
+                            }
+                            ui.add_space(10.0);
+                            let texto = RichText::new(format!("Sair do modo foco  {atalho}")).size(12.5).color(p.fraco);
+                            if ui.add(egui::Button::new(texto).min_size(vec2(0.0, 26.0))).clicked() {
+                                sair = true;
+                            }
+                        });
+                    });
+            });
+        if sair {
+            self.alternar_foco(ctx);
+        }
     }
 
     fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
@@ -774,6 +920,163 @@ impl App {
         for a in acoes {
             self.executar(a, ctx);
         }
+    }
+
+    /// Lista de abas da barra lateral. A aba arrastada segue o mouse por cima das outras, que
+    /// abrem espaço para ela; ao soltar, ela desliza até o lugar. Devolve (origem, destino)
+    /// quando uma aba é solta num lugar novo.
+    fn lista_de_abas(
+        &mut self,
+        ui: &mut Ui,
+        p: &Paleta,
+        ativar: &mut Option<usize>,
+        fechar: &mut Option<usize>,
+    ) -> Option<(usize, usize)> {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing.y = PASSO_ABA - ALTURA_ABA;
+        let largura = ui.available_width();
+        let lugares: Vec<(egui::Rect, egui::Response)> = (0..self.docs.len())
+            .map(|_| ui.allocate_exact_size(vec2(largura, ALTURA_ABA), Sense::click_and_drag()))
+            .collect();
+        if lugares.is_empty() {
+            return None;
+        }
+
+        // FLIP: uma aba que mudou de lugar na lista (arrastada, fechada, movida) continua onde
+        // estava na tela e desliza até o lugar novo. Se a lista não foi desenhada no quadro
+        // anterior (barra lateral escondida), não há o que animar.
+        let quadro = ctx.cumulative_pass_nr();
+        if quadro > self.quadro_abas + 1 {
+            self.anim_abas.clear();
+        }
+        self.quadro_abas = quadro;
+        self.anim_abas.retain(|id, _| self.docs.iter().any(|d| d.id == *id));
+        for (i, d) in self.docs.iter().enumerate() {
+            let (lugar, desloc) = self.anim_abas.entry(d.id).or_insert((i, 0.0));
+            if *lugar != i {
+                *desloc += (*lugar as f32 - i as f32) * PASSO_ABA;
+                *lugar = i;
+            }
+        }
+
+        // Arrasto: a aba segue o mouse (só na vertical, dentro da lista).
+        for (i, (rect, resp)) in lugares.iter().enumerate() {
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                let pega = ctx.input(|e| e.pointer.press_origin()).map_or(ALTURA_ABA / 2.0, |o| o.y - rect.top());
+                self.arrasto = Some(Arrasto { origem: i, pega });
+                self.assentando = None;
+            }
+        }
+        if self.arrasto.is_some_and(|a| a.origem >= lugares.len()) {
+            self.arrasto = None;
+        }
+        let arrasto = self.arrasto;
+        let mut destino = None;
+        let mut soltar = None;
+        if let Some(a) = arrasto {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let natural = lugares[a.origem].0;
+            let primeiro = lugares[0].0.top();
+            let ultimo = lugares[lugares.len() - 1].0.top();
+            let y = ctx.pointer_latest_pos().map_or(natural.top() + a.pega, |pos| pos.y);
+            let topo = (y - a.pega).clamp(primeiro, ultimo);
+            let d = (((topo - primeiro) / PASSO_ABA).round() as usize).min(lugares.len() - 1);
+            destino = Some(d);
+            let id = self.docs[a.origem].id;
+            if let Some(v) = self.anim_abas.get_mut(&id) {
+                v.1 = topo - natural.top();
+            }
+            // Rola a lista quando a aba passa da parte visível.
+            let r = natural.translate(vec2(0.0, topo - natural.top()));
+            if !ui.clip_rect().contains_rect(r) {
+                ui.scroll_to_rect(r, None);
+            }
+            let cancelar = ctx.input(|e| e.key_pressed(Key::Escape));
+            if cancelar || !ctx.input(|e| e.pointer.primary_down()) {
+                self.arrasto = None;
+                self.assentando = Some(id);
+                if !cancelar && d != a.origem {
+                    soltar = Some((a.origem, d));
+                }
+            }
+        }
+
+        // As abas entre a origem e o destino abrem espaço; as outras voltam ao lugar.
+        let dt = ctx.input(|e| e.stable_dt).min(0.05);
+        let fator = 1.0 - (-dt * 18.0).exp();
+        let mut animando = false;
+        for (i, d) in self.docs.iter().enumerate() {
+            let alvo = match (arrasto, destino) {
+                (Some(a), _) if i == a.origem => continue,
+                (Some(a), Some(dest)) if a.origem < dest && i > a.origem && i <= dest => -PASSO_ABA,
+                (Some(a), Some(dest)) if dest < a.origem && i >= dest && i < a.origem => PASSO_ABA,
+                _ => 0.0,
+            };
+            if let Some(v) = self.anim_abas.get_mut(&d.id) {
+                v.1 += (alvo - v.1) * fator;
+                if (alvo - v.1).abs() < 0.3 {
+                    v.1 = alvo;
+                } else {
+                    animando = true;
+                }
+            }
+        }
+        if animando {
+            ctx.request_repaint();
+        }
+        if let Some(id) = self.assentando {
+            if self.anim_abas.get(&id).map_or(true, |v| v.1 == 0.0) {
+                self.assentando = None;
+            }
+        }
+
+        // Desenho: cada aba no lugar mais o deslocamento; a arrastada (ou a que acabou de ser
+        // solta) vai numa camada por cima, com sombra.
+        let por_cima = arrasto.map(|a| a.origem).or_else(|| self.assentando.and_then(|id| self.indice_do_id(id)));
+        let livre = arrasto.is_none();
+        for (i, (d, (lugar, resp))) in self.docs.iter().zip(lugares).enumerate() {
+            let ativa = i == self.ativa;
+            let sobre = livre && ui.rect_contains_pointer(lugar);
+            // botão de fechar (por cima do item, então recebe o clique primeiro)
+            let r_fechar = egui::Rect::from_center_size(lugar.right_center() - vec2(18.0, 0.0), vec2(22.0, 22.0));
+            let mostrar_x = sobre || ativa;
+            let x = ui.interact(r_fechar, ui.id().with(("fechar", d.id)), Sense::click());
+            let rect = lugar.translate(vec2(0.0, self.anim_abas.get(&d.id).map_or(0.0, |v| v.1)));
+            if Some(i) == por_cima {
+                let camada = egui::LayerId::new(egui::Order::Foreground, ui.id().with("aba_por_cima"));
+                let pintor = ctx.layer_painter(camada).with_clip_rect(ui.clip_rect().expand(16.0));
+                let sombra = egui::Shadow {
+                    offset: [0, 6],
+                    blur: 18,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if ui.visuals().dark_mode { 120 } else { 40 }),
+                };
+                pintor.add(sombra.as_shape(rect, 9.0));
+                let fundo = if ativa { p.selecionado } else { p.hover };
+                pintar_aba(ui, &pintor, p, d, rect, fundo, ativa, ativa.then_some(false));
+            } else if ui.is_rect_visible(rect) {
+                let fundo = if ativa {
+                    p.selecionado
+                } else if sobre {
+                    p.hover
+                } else {
+                    Color32::TRANSPARENT
+                };
+                pintar_aba(ui, ui.painter(), p, d, rect, fundo, ativa, mostrar_x.then_some(x.hovered()));
+            }
+            if livre {
+                if mostrar_x && x.clicked() {
+                    *fechar = Some(i);
+                } else if resp.clicked() {
+                    *ativar = Some(i);
+                }
+                if resp.middle_clicked() {
+                    *fechar = Some(i);
+                }
+                resp.on_hover_text(d.caminho.display().to_string());
+            }
+        }
+        soltar
     }
 
     fn sidebar(&mut self, ctx: &egui::Context, p: &Paleta) {
@@ -852,88 +1155,7 @@ impl App {
                 }
 
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let mut retangulos = Vec::with_capacity(self.docs.len());
-                    for (i, d) in self.docs.iter().enumerate() {
-                        let largura = ui.available_width();
-                        let (rect, resp) = ui.allocate_exact_size(vec2(largura, 48.0), Sense::click_and_drag());
-                        retangulos.push(rect);
-                        if resp.drag_started_by(egui::PointerButton::Primary) {
-                            self.arrasto = Some(i);
-                        }
-                        let ativa = i == self.ativa;
-                        let sobre = ui.rect_contains_pointer(rect);
-
-                        // botão de fechar (por cima do item, então recebe o clique primeiro)
-                        let r_fechar = egui::Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(22.0, 22.0));
-                        let mostrar_x = sobre || ativa;
-                        let x = ui.interact(r_fechar, ui.id().with(("fechar", d.id)), Sense::click());
-
-                        if ui.is_rect_visible(rect) {
-                            let fundo = if ativa {
-                                p.selecionado
-                            } else if sobre {
-                                p.hover
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let pintor = ui.painter();
-                            pintor.rect_filled(rect, 9.0, fundo);
-
-                            let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(14.0, 16.0));
-                            let cor_icone = if ativa { p.destaque } else { p.fraco };
-                            icones::desenhar(pintor, r_icone, Icone::Documento, cor_icone);
-
-                            let x0 = rect.left() + 36.0;
-                            let largura_texto = rect.right() - x0 - if mostrar_x { 34.0 } else { 10.0 };
-                            let nome = texto_cortado(ui, &d.titulo(), FontId::proportional(14.0), p.texto, largura_texto);
-                            let pasta = texto_cortado(ui, &d.nome_da_pasta(), FontId::proportional(11.5), p.fraco, largura_texto);
-                            pintor.galley(egui::pos2(x0, rect.top() + 7.0), nome, p.texto);
-                            pintor.galley(egui::pos2(x0, rect.top() + 27.0), pasta, p.fraco);
-
-                            if mostrar_x {
-                                if x.hovered() {
-                                    pintor.rect_filled(r_fechar, 6.0, tema::misturar(fundo_ou(fundo, p.sidebar), p.texto, 0.1));
-                                }
-                                let cor_x = if x.hovered() { p.texto } else { p.fraco };
-                                icones::desenhar(pintor, r_fechar.shrink(6.0), Icone::Fechar, cor_x);
-                            }
-                        }
-
-                        if mostrar_x && x.clicked() {
-                            fechar = Some(i);
-                        } else if resp.clicked() {
-                            ativar = Some(i);
-                        }
-                        if resp.middle_clicked() {
-                            fechar = Some(i);
-                        }
-                        if self.arrasto.is_none() {
-                            resp.on_hover_text(d.caminho.display().to_string());
-                        }
-                    }
-
-                    // Arrastando uma aba: linha onde ela vai entrar; soltar confirma.
-                    if let Some(origem) = self.arrasto {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                        if let Some(pos) = ui.ctx().pointer_latest_pos() {
-                            let destino = retangulos.iter().filter(|r| r.center().y < pos.y).count();
-                            let y = match retangulos.get(destino) {
-                                Some(r) => r.top() - 1.0,
-                                None => retangulos.last().map_or(0.0, |r| r.bottom() + 1.0),
-                            };
-                            if destino != origem && destino != origem + 1 {
-                                let x = retangulos.first().map_or(0.0..=0.0, |r| r.left() + 4.0..=r.right() - 4.0);
-                                ui.painter().hline(x, y, Stroke::new(2.0_f32, p.destaque));
-                            }
-                            if ui.ctx().input(|i| i.pointer.any_released()) {
-                                mover = Some((origem, destino));
-                            }
-                        }
-                        if !ui.ctx().input(|i| i.pointer.any_down()) {
-                            self.arrasto = None;
-                        }
-                    }
+                    mover = self.lista_de_abas(ui, p, &mut ativar, &mut fechar);
                 });
             });
 
@@ -960,6 +1182,44 @@ impl App {
             self.aba_config = AbaConfig::Atalhos;
             self.config_aberta = true;
         }
+    }
+
+    /// Modo de teste: executa o próximo passo do roteiro e, no fim, tira o print da janela.
+    fn seguir_roteiro(&mut self, ctx: &egui::Context) {
+        let Some(mut r) = self.roteiro.take() else { return };
+        let agora = ctx.input(|i| i.time);
+        while let Some(passo) = r.proximo(agora) {
+            match passo {
+                roteiro::Passo::Acao(nome) => match Acao::TODAS.iter().find(|a| format!("{a:?}") == nome) {
+                    Some(&a) => self.executar(a, ctx),
+                    None => eprintln!("roteiro: ação desconhecida \"{nome}\""),
+                },
+                roteiro::Passo::Busca(texto) => self.busca.get_or_insert_with(Busca::default).consulta = texto,
+                _ => {}
+            }
+        }
+        if r.pedir_captura(agora) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        let print = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(imagem) = &print {
+            match r.salvar(&imagem) {
+                Ok(c) => eprintln!("captura salva em {}", c.display()),
+                Err(e) => eprintln!("captura: {e}"),
+            }
+            if r.sair {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        if !r.terminou(agora) || print.is_none() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        self.roteiro = Some(r);
     }
 
     /// Aviso discreto no rodapé que some sozinho depois de 1,6 s.
@@ -1036,6 +1296,11 @@ impl App {
                                 secoes_y.resize(analise.secoes.len(), 0.0);
                                 let fundo_busca = tema::misturar(p.fundo, p.destaque, 0.42);
                                 for (i, secao) in analise.secoes.iter().enumerate() {
+                                    // Cada seção começa num título: um respiro a mais antes dele
+                                    // (mais espaço acima do título que abaixo).
+                                    if i > 0 {
+                                        ui.add_space(12.0);
+                                    }
                                     let y0 = ui.cursor().top();
                                     let texto = match &consulta {
                                         Some(q) => Cow::Owned(markdown::destacar(&secao.texto, q)),
@@ -1428,6 +1693,11 @@ impl App {
         });
         titulo(ui, "Sessão");
         ui.checkbox(&mut self.cfg.restaurar_sessao, "Reabrir as abas da última vez ao iniciar");
+        let fechar_aba = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::FecharAba));
+        ui.checkbox(&mut self.cfg.fechar_com_ultima_aba, format!("{fechar_aba} na última aba fecha o programa"));
+        titulo(ui, "Modo foco");
+        let foco = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+        ui.checkbox(&mut self.cfg.foco_tela_cheia, format!("Usar tela cheia no modo foco ({foco})"));
         if !self.cfg.recentes.is_empty() && ui.button("Limpar arquivos recentes").clicked() {
             self.cfg.recentes.clear();
         }
@@ -1560,6 +1830,9 @@ impl eframe::App for App {
     /// botões e abas; com o Ctrl segurado isso aconteceria junto com o ciclo das abas.
     /// Então os eventos de Ctrl+Tab saem daqui e só o nosso ciclo os recebe.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(r) = &mut self.roteiro {
+            r.injetar(raw);
+        }
         raw.events.retain(|e| match e {
             egui::Event::Key { key, physical_key, pressed, modifiers, .. }
                 if modifiers.command && (*key == Key::Tab || *physical_key == Some(Key::Tab)) =>
@@ -1574,8 +1847,15 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if self.teste {
+            return; // modo de teste: não mexe na configuração nem na sessão de quem usa
+        }
         eframe::set_value(storage, CHAVE_CONFIG, &self.cfg);
         eframe::set_value(storage, CHAVE_SESSAO, &self.sessao());
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        !self.teste
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -1583,6 +1863,7 @@ impl eframe::App for App {
             tema::aplicar(ctx, &self.cfg);
             self.cfg_aplicada = Some(self.cfg.clone());
         }
+        self.seguir_roteiro(ctx);
 
         let ativa_id = self.docs.get(self.ativa).map(|d| d.id);
         for d in &mut self.docs {
@@ -1598,11 +1879,21 @@ impl eframe::App for App {
         }
 
         // Arquivos vindos de outra execução: abre como abas e traz a janela para a frente.
-        let pedidos: Vec<Vec<PathBuf>> = self.externos.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-        if !pedidos.is_empty() {
-            for p in pedidos.into_iter().flatten() {
-                self.abrir(p, ctx);
+        // O instalador pede para fechar antes de trocar o executável (a sessão é salva).
+        let pedidos: Vec<instancia::Pedido> = self.externos.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        let mut trazer = false;
+        for pedido in pedidos {
+            match pedido {
+                instancia::Pedido::Abrir(caminhos) => {
+                    for p in caminhos {
+                        self.abrir(p, ctx);
+                    }
+                    trazer = true;
+                }
+                instancia::Pedido::Sair => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
+        }
+        if trazer {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -1634,12 +1925,16 @@ impl eframe::App for App {
 
         let p = Paleta::atual(ctx, &self.cfg);
         // a sidebar vem antes do topo para ocupar a altura toda da janela
-        if self.cfg.sidebar_aberta {
-            self.sidebar(ctx, &p);
-        }
-        self.topo(ctx, &p);
-        if self.cfg.sumario_aberto && !self.docs.is_empty() {
-            self.sumario(ctx, &p);
+        if self.foco {
+            self.barra_foco(ctx, &p);
+        } else {
+            if self.cfg.sidebar_aberta {
+                self.sidebar(ctx, &p);
+            }
+            self.topo(ctx, &p);
+            if self.cfg.sumario_aberto && !self.docs.is_empty() {
+                self.sumario(ctx, &p);
+            }
         }
         self.atualizar_busca();
         self.conteudo(ctx, &p);
@@ -1673,7 +1968,7 @@ fn trilha(p: &Path) -> String {
 
 /// Sem a moldura do sistema, desenha uma borda fina em volta da janela (exceto maximizada).
 fn borda_da_janela(ctx: &egui::Context, p: &Paleta) {
-    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
         return;
     }
     let pintor = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("borda")));
@@ -1713,7 +2008,7 @@ fn area_de_arrasto(ui: &mut egui::Ui, id: &str) {
 /// mostra o cursor de redimensionar e, ao apertar, pede ao sistema para redimensionar.
 fn bordas_redimensionar(ctx: &egui::Context) {
     use egui::{CursorIcon as C, ResizeDirection as D};
-    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
         return;
     }
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
@@ -1737,9 +2032,22 @@ fn bordas_redimensionar(ctx: &egui::Context) {
     }
 }
 
+/// Ícone da janela e da barra de tarefas, desenhado a partir do SVG do programa.
+fn icone_da_janela() -> Option<Arc<egui::IconData>> {
+    let svg = instalador::ICONE_SVG.as_bytes();
+    let img = egui_extras::image::load_svg_bytes_with_size(svg, Some(egui::SizeHint::Size(128, 128))).ok()?;
+    let rgba = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    Some(Arc::new(egui::IconData { rgba, width: img.size[0] as u32, height: img.size[1] as u32 }))
+}
+
 fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // --instalar, --atualizar, --desinstalar, --versao, --ajuda
+    if let Some(c) = instalador::comando(&args) {
+        std::process::exit(instalador::executar(c));
+    }
     // Caminhos absolutos: a outra janela roda em outra pasta de trabalho.
-    let arquivos: Vec<PathBuf> = std::env::args().skip(1).map(|a| normalizar(PathBuf::from(a))).collect();
+    let arquivos: Vec<PathBuf> = args.into_iter().map(|a| normalizar(PathBuf::from(a))).collect();
 
     // Já existe uma janela? Entrega os arquivos a ela e sai.
     // (LEITOR_NOVA_JANELA força uma janela independente.)
@@ -1758,16 +2066,25 @@ fn main() -> eframe::Result {
         }
     };
 
-    let opcoes = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Leitor MD")
-            .with_inner_size([1100.0, 760.0])
-            .with_min_inner_size([560.0, 360.0])
-            .with_drag_and_drop(true)
-            .with_decorations(false) // barra de título própria, desenhada no topo
-            .with_resizable(true),
-        ..Default::default()
-    };
+    // Modo de teste: não grava a posição da janela de quem usa o leitor.
+    let teste = std::env::var_os("LEITOR_ROTEIRO").is_some() || std::env::var_os("LEITOR_CAPTURA").is_some();
+    let mut janela = egui::ViewportBuilder::default()
+        .with_title("Leitor MD")
+        .with_inner_size([1100.0, 760.0])
+        .with_min_inner_size([560.0, 360.0])
+        .with_drag_and_drop(true)
+        .with_decorations(false) // barra de título própria, desenhada no topo
+        .with_resizable(true);
+    if let Some(icone) = icone_da_janela() {
+        janela = janela.with_icon(icone);
+    }
+    // No Linux, o app_id liga a janela ao atalho leitor-md.desktop (ícone na doca) e dá o
+    // nome da pasta da configuração. No Windows a pasta continua sendo a do título.
+    #[cfg(target_os = "linux")]
+    {
+        janela = janela.with_app_id(instalador::ID_APP);
+    }
+    let opcoes = eframe::NativeOptions { persist_window: !teste, viewport: janela, ..Default::default() };
     eframe::run_native(
         "Leitor MD",
         opcoes,

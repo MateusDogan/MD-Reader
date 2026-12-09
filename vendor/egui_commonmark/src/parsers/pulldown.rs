@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crate::{CommonMarkCache, CommonMarkOptions};
 
-use egui::{self, Id, Pos2, TextStyle, Ui};
+use egui::{self, Id, Pos2, Ui};
 
 use crate::List;
 use egui_commonmark_backend::elements::*;
@@ -131,7 +131,8 @@ impl CommonMarkViewerInternal {
 
         let re = ui.allocate_ui_with_layout(egui::vec2(max_width, 0.0), layout, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let height = ui.text_style_height(&TextStyle::Body);
+            // Leitor MD: altura de uma linha de texto com a entrelinha.
+            let height = altura_linha(ui);
             ui.set_row_height(height);
 
             let mut events = pulldown_cmark::Parser::new_ext(
@@ -377,7 +378,17 @@ impl CommonMarkViewerInternal {
 
             // Required to ensure that the content of the list item is aligned with
             // the * or - when wrapping
-            ui.horizontal_wrapped(|ui| {
+            // Leitor MD: a área do item começa com a altura de uma linha de texto. O
+            // `horizontal_wrapped` usa a altura de um botão (18 px) e, alinhado embaixo da
+            // linha do marcador, descia o texto em relação ao marcador.
+            let altura = if familias_prontas() {
+                altura_linha(ui)
+            } else {
+                ui.spacing().interact_size.y
+            };
+            let tamanho = egui::vec2(ui.available_size_before_wrap().x, altura);
+            let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+            ui.allocate_ui_with_layout(tamanho, layout, |ui| {
                 while let Some((_, (e, src_span))) = events_iter.next() {
                     self.process_event(
                         ui,
@@ -459,7 +470,7 @@ impl CommonMarkViewerInternal {
                 .show(ui, |ui| {
                     let Table { header, rows } = parse_table(events);
                     let fundo_cabecalho = ui.painter().add(egui::Shape::Noop);
-                    let altura_linha = ui.text_style_height(&egui::TextStyle::Body);
+                    let altura_linha = altura_linha(ui);
                     let mut linhas: Vec<Vec<egui::Rect>> = Vec::new();
 
                     let grade = egui::Grid::new(id).spacing([ex, ey]).show(ui, |ui| {
@@ -621,7 +632,28 @@ impl CommonMarkViewerInternal {
     }
 
     fn event_text(&mut self, text: CowStr, ui: &mut Ui) {
+        // Leitor MD: código inline com fundo arredondado, folga dos lados e na mesma linha
+        // de base do texto em volta (o fundo do egui fica colado no texto e mais alto).
+        if self.text_style.code
+            && familias_prontas()
+            && self.image.is_none()
+            && self.code_block.is_none()
+            && self.link.is_none()
+        {
+            let rich_text = self.text_style.to_richtext_sem_fundo(ui, &text);
+            codigo_inline(ui, rich_text, self.text_style.heading.is_some());
+            return;
+        }
         let rich_text = self.text_style.to_richtext(ui, &text);
+        if self.text_style.strikethrough
+            && familias_prontas()
+            && self.image.is_none()
+            && self.code_block.is_none()
+            && self.link.is_none()
+        {
+            texto_riscado(ui, rich_text);
+            return;
+        }
         if let Some(image) = &mut self.image {
             image.alt_text.push(rich_text);
         } else if let Some(block) = &mut self.code_block {
@@ -762,6 +794,13 @@ impl CommonMarkViewerInternal {
                 self.line.try_insert_end(ui);
             }
             pulldown_cmark::TagEnd::Heading { .. } => {
+                // Leitor MD: linha fina sob H1 e H2, como no GitHub.
+                if familias_prontas() && matches!(self.text_style.heading, Some(0) | Some(1)) {
+                    let y = ui.min_rect().bottom() + 5.0;
+                    let x0 = ui.max_rect().left();
+                    let traco = ui.visuals().widgets.noninteractive.bg_stroke;
+                    ui.painter().hline(x0..=x0 + max_width, y, traco);
+                }
                 self.line.try_insert_end(ui);
                 self.text_style.heading = None;
             }
@@ -839,5 +878,53 @@ impl CommonMarkViewerInternal {
             block.end(ui, cache, options, max_width);
             self.line.try_insert_end(ui);
         }
+    }
+}
+
+/// Leitor MD: desenha um trecho de código inline. O texto é um `Label` (dá para selecionar e
+/// copiar) e o fundo arredondado é pintado por trás, centrado na faixa do texto.
+fn codigo_inline(ui: &mut Ui, texto: egui::RichText, em_titulo: bool) {
+    let folga = 4.0;
+    let fundo = ui.painter().add(egui::Shape::Noop);
+    ui.add_space(folga);
+    let resp = ui.add(egui::Label::new(texto).wrap_mode(egui::TextWrapMode::Extend));
+    ui.add_space(folga);
+
+    let r = resp.rect;
+    let base = r.top() + r.height() * linha_de_base(em_titulo);
+    let corpo = tamanho_corpo(ui);
+    let tamanho = if em_titulo { r.height() / ENTRELINHA_TITULO } else { corpo };
+    let m = tamanho * ESCALA_CODIGO;
+    let caixa = egui::Rect::from_min_max(
+        egui::pos2(r.left() - folga + 1.0, base - m * 0.86),
+        egui::pos2(r.right() + folga - 1.0, base + m * 0.36),
+    );
+    ui.painter().set(
+        fundo,
+        egui::epaint::RectShape::filled(caixa, 4.0, ui.visuals().code_bg_color),
+    );
+}
+
+/// Leitor MD: texto riscado. O traço do egui fica no meio da "caixa" da fonte, que fica no topo
+/// da linha (o texto é descido só visualmente); aqui o traço vai no meio de cada linha do texto.
+fn texto_riscado(ui: &mut Ui, texto: egui::RichText) {
+    let (pos, galley, resp) = egui::Label::new(texto).layout_in_ui(ui);
+    if !ui.is_rect_visible(resp.rect) {
+        return;
+    }
+    let cor = ui.visuals().text_color();
+    egui::text_selection::LabelSelectionState::label_text_selection(
+        ui,
+        &resp,
+        pos,
+        galley.clone(),
+        cor,
+        egui::Stroke::NONE,
+    );
+    let ajuste = tamanho_corpo(ui) * 0.06;
+    for linha in galley.rows.iter().filter(|l| !l.glyphs.is_empty()) {
+        let r = linha.rect.translate(pos.to_vec2());
+        let x0 = pos.x + linha.glyphs.first().map_or(linha.rect.left(), |g| g.pos.x);
+        ui.painter().hline(x0..=r.right(), r.center().y + ajuste, egui::Stroke::new(1.0_f32, cor));
     }
 }

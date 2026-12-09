@@ -1,0 +1,72 @@
+# Publica uma versão quando uma tag vX.Y.Z é enviada (git tag v0.2.0 && git push origin v0.2.0).
+# Os executáveis ficam em Releases, com os nomes que o `leitor_md --atualizar` procura.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compilar:
+    name: Compilar (${{ matrix.nome }})
+    strategy:
+      matrix:
+        include:
+          - nome: windows-x86_64
+            os: windows-latest
+            exe: target/release/leitor_md.exe
+            arquivo: leitor_md-windows-x86_64.exe
+          - nome: linux-x86_64
+            # Ubuntu 22.04 (glibc 2.35): o executável roda no Debian 12 e em distros mais novas.
+            os: ubuntu-22.04
+            exe: target/release/leitor_md
+            arquivo: leitor_md-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Conferir a tag com a versão do Cargo.toml
+        shell: bash
+        run: |
+          versao=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$versao" != "$GITHUB_REF_NAME" ]; then
+            echo "A tag $GITHUB_REF_NAME não bate com a versão $versao do Cargo.toml"
+            exit 1
+          fi
+
+      - name: Compilar em release
+        run: cargo build --release --locked
+
+      - name: Renomear
+        shell: bash
+        run: cp "${{ matrix.exe }}" "${{ matrix.arquivo }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arquivo }}
+          path: ${{ matrix.arquivo }}
+
+  publicar:
+    name: Publicar
+    needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Criar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "Leitor MD $GITHUB_REF_NAME" --generate-notes

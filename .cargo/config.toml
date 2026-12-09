@@ -1,0 +1,7 @@
+# Atalhos do cargo para instalar a partir do código-fonte (Windows e Linux):
+#   cargo instalar      compila em release e instala na pasta de programas do usuário
+#   cargo desinstalar   remove a instalação e as associações de arquivo
+# O executável instalado também aceita --atualizar, --desinstalar e --versao.
+[alias]
+instalar = ["run", "--release", "--", "--instalar"]
+desinstalar = ["run", "--release", "--", "--desinstalar"]
