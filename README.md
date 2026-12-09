@@ -172,36 +172,22 @@ No Windows, `cargo check --target x86_64-unknown-linux-gnu --tests` confere o c�
 cargo test
 ```
 
-Os testes cobrem a ordem do Ctrl+Tab, o histórico, a análise do Markdown, os atalhos, o
+Os testes automáticos (só lógica, sem abrir janela) cobrem a ordem do Ctrl+Tab, o histórico, a análise do Markdown, os atalhos, o
 protocolo da instância única e o registro das associações (no Windows, numa chave temporária
 do registro; no Linux, numa pasta temporária).
 
-Para conferir a interface sem mexer no teclado nem no mouse, o leitor tem um **modo de teste**:
-segue um roteiro de passos e tira um print da própria janela (o print do topo deste README
-foi feito assim).
-
-```bash
-LEITOR_NOVA_JANELA=1 LEITOR_CAPTURA=print.png LEITOR_CAPTURA_SAIR=1 \
-LEITOR_ROTEIRO="acao:AlternarSumario; mover:650,400; rolar:600; esperar:0.5" \
-  target/debug/leitor_md exemplos/tipografia.md
-```
-
-Passos: `acao:<nome>` (uma ação de `config::Acao`, como `ModoFoco` ou `Buscar`), `busca:<texto>`,
-`mover:x,y`, `clicar:x,y`, `apertar`, `soltar`, `rolar:<pontos>` e `esperar:<segundos>`.
-No modo de teste a sessão e a configuração não são salvas e o modo foco não entra em tela cheia.
+A interface se confere a olho: `cargo run -- exemplos/recursos.md`.
 
 | Variável | Efeito |
 |---|---|
 | `LEITOR_NOVA_JANELA` | Abre uma janela independente, sem passar os arquivos para a já aberta |
-| `LEITOR_ROTEIRO`, `LEITOR_CAPTURA`, `LEITOR_CAPTURA_SAIR` | Modo de teste |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Token usado pelo `--atualizar` num repositório privado |
 
 ### CI e versões (GitHub Actions)
 
 - **`ci.yml`**, em cada push e pull request:
-  - Linux (Ubuntu 24.04): testes, compilação e a janela aberta de verdade numa tela virtual
-    (Xvfb, com OpenGL por software); o print fica nos artefatos da execução (`print-linux`).
-    Depois instala com uma janela aberta (que precisa fechar sozinha), valida o `.desktop`,
+  - Linux (Ubuntu 24.04): testes, compilação e instalação
+    com uma janela aberta numa tela virtual (Xvfb, OpenGL por software); a janela precisa fechar sozinha. Valida o `.desktop`,
     confere o `xdg-mime` e desinstala.
   - Windows: testes, compilação, instalação (conferindo o registro) e desinstalação.
 - **`release.yml`**, ao enviar uma tag `vX.Y.Z` igual à versão do `Cargo.toml`: compila em
@@ -230,7 +216,6 @@ Num repositório privado, os minutos de Actions saem da cota da conta (no plano 
 | `src/recentes.rs`, `src/historico.rs` | Ordem de uso recente (Ctrl+Tab) e Voltar/Avançar |
 | `src/instancia.rs` | Instância única (TCP em `127.0.0.1:47813`) |
 | `src/instalador.rs` | `--instalar`, `--atualizar`, `--desinstalar` |
-| `src/roteiro.rs` | Modo de teste |
 | `vendor/` | Cópia ajustada do egui_commonmark ([LEIA-ME](vendor/LEIA-ME.md)) |
 | `exemplos/` | Arquivos para testar; `tipografia.md` mostra todos os casos da tipografia |
 | `assets/leitor-md.svg` | Ícone |

@@ -56,14 +56,12 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
   `?…`; hoje só `?sair` (o instalador fecha a janela aberta). Versões antigas ignoram o 2.
 - `src/instalador.rs`: `--instalar`, `--atualizar`, `--desinstalar`, `--versao`, `--ajuda`
   (substituiu os scripts `atualizar.ps1` e `registrar.ps1`).
-- `src/roteiro.rs`: modo de teste (`LEITOR_ROTEIRO`, `LEITOR_CAPTURA`): passos injetados na
-  entrada do egui e print da janela pelo próprio egui.
 - `assets/leitor-md.svg`: ícone (atalho do Linux e ícone da janela).
 - `.cargo/config.toml`: aliases `cargo instalar` e `cargo desinstalar`.
 - `.github/workflows/ci.yml` (testes no Windows e no Ubuntu, janela no Xvfb, instalar/desinstalar)
   e `release.yml` (tag `vX.Y.Z` → executáveis em Releases).
 - `exemplos/`: arquivos `.md` para testes (`tipografia.md` mostra todos os casos da tipografia).
-- `docs/print.png`: print do README, feito com o modo de teste. `vendor/LEIA-ME.md` explica as cópias.
+- `docs/print.png`: print do README. `vendor/LEIA-ME.md` explica as cópias.
 
 ## Decisões e o que foi aprendido
 
@@ -73,13 +71,8 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 - **A pasta da configuração depende do `app_id`** (eframe: `app_id` da viewport ou, sem ele, o nome
   passado ao `run_native`). Por isso o `app_id` (`leitor-md`, que liga a janela ao `.desktop`) só é
   definido no Linux: no Windows, defini-lo mudaria a pasta e o usuário perderia a configuração.
-- **Conferir a interface**: use o modo de teste, que funciona em qualquer build e na CI:
-  `LEITOR_NOVA_JANELA=1 LEITOR_CAPTURA=print.png LEITOR_CAPTURA_SAIR=1 LEITOR_ROTEIRO="…" leitor_md arquivo.md`.
-  Os cliques e a rolagem do roteiro entram só na entrada do egui (`raw_input_hook`), sem mexer no
-  mouse do usuário; o print vem de `ViewportCommand::Screenshot`. No modo de teste a sessão e a
-  configuração não são salvas e o modo foco não entra em tela cheia (`App::teste`; o roteiro sai
-  de `App::roteiro` enquanto um passo roda, então não use `roteiro.is_some()` para isso).
-  O `PrintWindow` via PowerShell deu tela preta com o build de debug.
+- **Conferir a interface**: o usuário confere a olho; o modo de teste (roteiro + print) foi removido em 2026-12-09.
+  Os testes automáticos cobrem só lógica. Nunca simule teclas no desktop do usuário.
 - **Gravação de atalhos**: enquanto grava, `capturar_atalho` pega a próxima tecla e limpa os eventos
   do quadro, para a tecla não disparar ações. Ctrl vira `command` (`normalizar_modificadores`), para
   casar com `Modifiers::COMMAND`. Os atalhos são testados dos com mais modificadores para os com menos.

@@ -1,5 +1,5 @@
 # Testes em cada push e pull request, no Windows e no Linux (máquinas virtuais do GitHub).
-# No Linux a janela abre de verdade numa tela virtual (Xvfb) e o print fica nos artefatos.
+# No Linux a janela abre de verdade numa tela virtual (Xvfb).
 name: CI
 
 on:
@@ -39,21 +39,6 @@ jobs:
 
       - name: Compilar
         run: cargo build --locked
-
-      - name: Abrir a janela e tirar um print
-        run: |
-          LEITOR_NOVA_JANELA=1 LEITOR_CAPTURA=print-linux.png LEITOR_CAPTURA_SAIR=1 \
-          LEITOR_ROTEIRO="acao:AlternarSumario; esperar:0.5" \
-            timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" \
-            target/debug/leitor_md exemplos/tipografia.md exemplos/codigo.md
-          test -s print-linux.png
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: print-linux
-          path: print-linux.png
-          if-no-files-found: ignore
 
       - name: Instalar (com o leitor aberto), conferir e desinstalar
         run: |

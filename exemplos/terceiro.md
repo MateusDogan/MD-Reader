@@ -1,3 +1,0 @@
-# Terceiro
-
-Mais um.

@@ -10,7 +10,6 @@ mod instancia;
 mod janela_windows;
 mod markdown;
 mod recentes;
-mod roteiro;
 mod sintaxe;
 mod tema;
 
@@ -340,10 +339,6 @@ struct App {
     rolar_teclado: f32,
     /// Arquivos pedidos em menus desenhados com `&self` (abertos no fim do quadro).
     abrir_pendentes: RefCell<Vec<PathBuf>>,
-    /// Modo de teste (`LEITOR_ROTEIRO` / `LEITOR_CAPTURA`): não restaura nem salva nada.
-    roteiro: Option<roteiro::Roteiro>,
-    /// Rodando no modo de teste (o roteiro sai de `roteiro` enquanto um passo é executado).
-    teste: bool,
 }
 
 /// Aba sendo arrastada na barra lateral.
@@ -405,9 +400,8 @@ impl App {
         tema::carregar_fontes(&cc.egui_ctx);
         #[cfg(windows)]
         janela_windows::preparar(cc, &cc.egui_ctx);
-        let roteiro = roteiro::Roteiro::do_ambiente();
-        let mut app = Self { cfg, teste: roteiro.is_some(), roteiro, ..Default::default() };
-        if app.cfg.restaurar_sessao && !app.teste {
+        let mut app = Self { cfg, ..Default::default() };
+        if app.cfg.restaurar_sessao {
             let sessao: Sessao = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_SESSAO)).unwrap_or_default();
             for (c, y) in &sessao.arquivos {
                 let p = PathBuf::from(c);
@@ -643,8 +637,7 @@ impl App {
     /// Entra ou sai do modo foco (e da tela cheia, se a opção estiver ligada).
     fn alternar_foco(&mut self, ctx: &egui::Context) {
         self.foco = !self.foco;
-        // No modo de teste a janela não vai para a tela cheia (cobriria a tela de quem usa o PC).
-        if self.cfg.foco_tela_cheia && !self.teste {
+        if self.cfg.foco_tela_cheia {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.foco));
         }
         if self.foco {
@@ -1335,44 +1328,6 @@ impl App {
             self.aba_config = AbaConfig::Atalhos;
             self.config_aberta = true;
         }
-    }
-
-    /// Modo de teste: executa o próximo passo do roteiro e, no fim, tira o print da janela.
-    fn seguir_roteiro(&mut self, ctx: &egui::Context) {
-        let Some(mut r) = self.roteiro.take() else { return };
-        let agora = ctx.input(|i| i.time);
-        while let Some(passo) = r.proximo(agora) {
-            match passo {
-                roteiro::Passo::Acao(nome) => match Acao::TODAS.iter().find(|a| format!("{a:?}") == nome) {
-                    Some(&a) => self.executar(a, ctx),
-                    None => eprintln!("roteiro: ação desconhecida \"{nome}\""),
-                },
-                roteiro::Passo::Busca(texto) => self.busca.get_or_insert_with(Busca::default).consulta.texto = texto,
-                _ => {}
-            }
-        }
-        if r.pedir_captura(agora) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-        }
-        let print = ctx.input(|i| {
-            i.raw.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(imagem) = &print {
-            match r.salvar(&imagem) {
-                Ok(c) => eprintln!("captura salva em {}", c.display()),
-                Err(e) => eprintln!("captura: {e}"),
-            }
-            if r.sair {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        if !r.terminou(agora) || print.is_none() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
-        self.roteiro = Some(r);
     }
 
     /// Aviso discreto no rodapé que some sozinho depois de 1,6 s.
@@ -2149,9 +2104,6 @@ impl eframe::App for App {
     /// botões e abas; com o Ctrl segurado isso aconteceria junto com o ciclo das abas.
     /// Então os eventos de Ctrl+Tab saem daqui e só o nosso ciclo os recebe.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(r) = &mut self.roteiro {
-            r.injetar(raw);
-        }
         raw.events.retain(|e| match e {
             egui::Event::Key { key, physical_key, pressed, modifiers, .. }
                 if modifiers.command && (*key == Key::Tab || *physical_key == Some(Key::Tab)) =>
@@ -2166,15 +2118,8 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if self.teste {
-            return; // modo de teste: não mexe na configuração nem na sessão de quem usa
-        }
         eframe::set_value(storage, CHAVE_CONFIG, &self.cfg);
         eframe::set_value(storage, CHAVE_SESSAO, &self.sessao());
-    }
-
-    fn persist_egui_memory(&self) -> bool {
-        !self.teste
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -2182,7 +2127,6 @@ impl eframe::App for App {
             tema::aplicar(ctx, &self.cfg);
             self.cfg_aplicada = Some(self.cfg.clone());
         }
-        self.seguir_roteiro(ctx);
 
         let ativa_id = self.docs.get(self.ativa).map(|d| d.id);
         for d in &mut self.docs {
@@ -2425,8 +2369,6 @@ fn main() -> eframe::Result {
         }
     };
 
-    // Modo de teste: não grava a posição da janela de quem usa o leitor.
-    let teste = std::env::var_os("LEITOR_ROTEIRO").is_some() || std::env::var_os("LEITOR_CAPTURA").is_some();
     let mut janela = egui::ViewportBuilder::default()
         .with_title("Leitor MD")
         .with_inner_size([1100.0, 760.0])
@@ -2443,7 +2385,7 @@ fn main() -> eframe::Result {
     {
         janela = janela.with_app_id(instalador::ID_APP);
     }
-    let opcoes = eframe::NativeOptions { persist_window: !teste, viewport: janela, ..Default::default() };
+    let opcoes = eframe::NativeOptions { viewport: janela, ..Default::default() };
     eframe::run_native(
         "Leitor MD",
         opcoes,
