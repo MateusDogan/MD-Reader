@@ -20,7 +20,15 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 
 ## Estrutura
 
-- `src/main.rs`: app, documentos (abas), atalhos, interface.
+- `src/main.rs`: app, documentos (abas), atalhos e interface (topo, sidebar, conteúdo,
+  painel do Ctrl+Tab e janela de configurações em `egui::Modal`).
+- `src/config.rs`: `Config` (tema, cor de destaque, tamanho/largura do texto, sidebar, atalhos) e
+  `Acao` (ações com atalho configurável e seus padrões). Só os atalhos alterados ficam salvos.
+- `src/historico.rs`: histórico de abas para Voltar/Avançar (como num navegador).
+- `src/tema.rs`: paletas clara/escura em tons quentes (inspiradas no app do Claude), estilo do
+  egui e fontes do sistema (Segoe UI/Cascadia no Windows; Inter/Noto/DejaVu no Linux).
+- `src/icones.rs`: ícones desenhados com linhas pelo `Painter` (menu, sidebar, setas, recarregar,
+  engrenagem…), seguindo um print de referência do usuário.
 - `src/recentes.rs`: ordem de uso recente das abas (MRU) e estado do ciclo do Ctrl+Tab, com testes unitários.
 - `src/instancia.rs`: instância única por TCP em `127.0.0.1:47813`. Protocolo:
   `"LEITORMD 1\n"` + um caminho por linha, e a resposta `"OK\n"`.
@@ -31,6 +39,15 @@ e Debian (máquina pessoal). Requisito explícito: **sem Tauri, sem Electron, se
 - `exemplos/`: arquivos `.md` para testes.
 
 ## Decisões e o que foi aprendido
+
+- **Configuração persistida** pelo eframe (feature `persistence`) na chave `"config"` em
+  `%APPDATA%\Leitor MD\datapp.ron` (no Linux, `~/.local/share/leitor_md/`). Se editar esse
+  arquivo à mão no Windows, grave **sem BOM**: com BOM o RON não é lido e tudo volta ao padrão.
+- **Captura de tela para conferir a interface** sem tocar no teclado: `PrintWindow(hwnd, hdc, 2)`
+  (PW_RENDERFULLCONTENT) via PowerShell + System.Drawing funciona com a janela OpenGL do egui.
+- **Gravação de atalhos**: enquanto grava, `capturar_atalho` pega a próxima tecla e limpa os eventos
+  do quadro, para a tecla não disparar ações. Ctrl vira `command` (`normalizar_modificadores`), para
+  casar com `Modifiers::COMMAND`. Os atalhos são testados dos com mais modificadores para os com menos.
 
 - **Toolchain no Windows**: `stable-x86_64-pc-windows-gnu` + WinLibs (MinGW, via winget),
   porque o MSVC exigiria o Visual Studio Build Tools. O MinGW já está no PATH do usuário.
@@ -68,7 +85,11 @@ Pronto e verificado:
 - Abas, Ctrl+W, Ctrl+1…9, Ctrl+D e instância única (4 aberturas pelo Explorer ficaram em 1 processo).
 - Associação de `.md` no Windows funcionando, definida pelo usuário.
 
+Interface nova (2026-12-09): verificada por captura de tela nos temas claro e escuro (sidebar,
+topo, conteúdo); configuração salva e lida entre sessões. 14 testes passam.
+
 A verificar:
+- Janela de configurações (nunca vista na tela), gravação de atalhos, menu ☰, Voltar/Avançar.
 - O Ctrl+Tab MRU foi confirmado pelo usuário. Falta confirmar que o Tab não move mais o foco junto,
   além de Ctrl+Shift+Tab, Ctrl+PageUp/PageDown, Ctrl+O e F5.
 - Se a janela vem para a frente quando recebe um arquivo de outra execução.

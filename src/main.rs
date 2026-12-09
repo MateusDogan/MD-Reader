@@ -1,33 +1,31 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod config;
+mod historico;
+mod icones;
 mod instancia;
 mod recentes;
+mod tema;
 
-use eframe::egui;
+use config::{Acao, Config, Tema, CORES};
+use eframe::egui::{
+    self, text::LayoutJob, vec2, Align, Align2, Color32, FontId, Galley, Key, KeyboardShortcut, Layout,
+    Margin, Modifiers, PopupCloseBehavior, RichText, Sense, Stroke, TextWrapMode, Ui,
+};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
-use recentes::{Ciclo, Recentes};
+use historico::Historico;
+use icones::Icone;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use recentes::{Ciclo, Recentes};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::mpsc::{channel, Receiver},
+    sync::{
+        mpsc::{channel, Receiver},
+        Arc,
+    },
 };
-
-const BOAS_VINDAS: &str = "# Leitor MD
-
-Clique em **Abrir** ou arraste arquivos `.md` para a janela.
-
-| Atalho | Ação |
-|---|---|
-| `Ctrl+O` | Abrir arquivos |
-| `Ctrl+W` | Fechar a aba atual |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Abas em ordem de uso recente (segure o Ctrl e aperte Tab) |
-| `Ctrl+PageDown` / `Ctrl+PageUp` | Próxima / aba anterior na barra |
-| `Ctrl+1` … `Ctrl+9` | Ir para a aba N |
-| `F5` | Recarregar |
-| `Ctrl+D` | Fechar o programa |
-
-Clique com o botão do meio numa aba para fechá-la.";
+use tema::Paleta;
 
 /// Um arquivo aberto numa aba.
 struct Documento {
@@ -53,6 +51,18 @@ impl Documento {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.caminho.display().to_string())
+    }
+
+    fn pasta(&self) -> String {
+        self.caminho.parent().map(|p| p.display().to_string()).unwrap_or_default()
+    }
+
+    fn nome_da_pasta(&self) -> String {
+        self.caminho
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     fn recarregar(&mut self) {
@@ -115,11 +125,51 @@ fn limpar_prefixo(p: PathBuf) -> PathBuf {
     }
 }
 
+/// Texto numa linha só, cortado com "…" se passar da largura.
+fn texto_cortado(ui: &Ui, texto: &str, fonte: FontId, cor: Color32, largura: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(texto.to_owned(), fonte, cor);
+    job.wrap = egui::text::TextWrapping {
+        max_width: largura.max(10.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    ui.fonts(|f| f.layout_job(job))
+}
+
+/// Linha de menu: texto à esquerda e atalho (apagado) à direita.
+fn item_menu(ui: &mut Ui, texto: &str, atalho: &str) -> bool {
+    let largura = ui.available_width().max(230.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(largura, 30.0), Sense::click());
+    let v = ui.visuals();
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 6.0, v.widgets.hovered.weak_bg_fill);
+    }
+    let cor = v.widgets.noninteractive.fg_stroke.color;
+    let fonte = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, texto, fonte, cor);
+    let pequena = egui::TextStyle::Small.resolve(ui.style());
+    ui.painter()
+        .text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, atalho, pequena, cor.gamma_multiply(0.55));
+    resp.clicked()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum AbaConfig {
+    #[default]
+    Aparencia,
+    Atalhos,
+}
+
+/// Atraso antes de mostrar o painel do Ctrl+Tab, como no Firefox (200 ms):
+/// um Ctrl+Tab rápido só alterna para a aba anterior, sem piscar o painel.
+const ATRASO_PAINEL: f64 = 0.2;
+const CHAVE_CONFIG: &str = "config";
+
 #[derive(Default)]
 struct App {
     docs: Vec<Documento>,
     ativa: usize,
-    boas_vindas: CommonMarkCache,
     titulo_atual: String,
     /// Arquivos enviados por outras execuções do programa (duplo clique no Explorer).
     externos: Option<Receiver<Vec<PathBuf>>>,
@@ -130,13 +180,24 @@ struct App {
     ciclo: Option<Ciclo>,
     /// Ctrl+Tab recebidos neste quadro (true = com Shift), tirados da entrada do egui.
     ctrl_tab_pendentes: Vec<bool>,
+    /// Abas visitadas, para Voltar/Avançar.
+    historico: Historico,
+    cfg: Config,
+    /// Última configuração aplicada ao estilo (para reaplicar só quando mudar).
+    cfg_aplicada: Option<Config>,
+    config_aberta: bool,
+    aba_config: AbaConfig,
+    /// Ação cujo atalho está sendo gravado na tela de configurações.
+    gravando: Option<Acao>,
 }
 
-/// Atraso antes de mostrar o painel do Ctrl+Tab, como no Firefox (200 ms):
-/// um Ctrl+Tab rápido só alterna para a aba anterior, sem piscar o painel.
-const ATRASO_PAINEL: f64 = 0.2;
-
 impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        tema::carregar_fontes(&cc.egui_ctx);
+        let cfg: Config = cc.storage.and_then(|s| eframe::get_value(s, CHAVE_CONFIG)).unwrap_or_default();
+        Self { cfg, ..Default::default() }
+    }
+
     /// Abre o arquivo numa nova aba, ou só ativa a aba se ele já estiver aberto.
     fn abrir(&mut self, p: PathBuf, ctx: &egui::Context) {
         let p = normalizar(p);
@@ -161,6 +222,7 @@ impl App {
         let era_ativa = i == self.ativa;
         let id = self.docs.remove(i).id;
         self.recentes.remover(id);
+        self.historico.remover(id);
         if let Some(c) = &mut self.ciclo {
             c.apos_remocao(self.recentes.len());
             if self.recentes.len() < 2 {
@@ -172,6 +234,27 @@ impl App {
             self.ativa = self.recentes.ids().first().and_then(|&id| self.indice_do_id(id)).unwrap_or(0);
         } else if self.ativa > i {
             self.ativa -= 1;
+        }
+    }
+
+    fn dialogo_abrir(&mut self, ctx: &egui::Context) {
+        if let Some(ps) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]).pick_files() {
+            for p in ps {
+                self.abrir(p, ctx);
+            }
+        }
+    }
+
+    fn recarregar_ativa(&mut self) {
+        if let Some(d) = self.docs.get_mut(self.ativa) {
+            d.recarregar();
+        }
+    }
+
+    fn navegar(&mut self, para_tras: bool) {
+        let id = if para_tras { self.historico.voltar() } else { self.historico.avancar() };
+        if let Some(i) = id.and_then(|id| self.indice_do_id(id)) {
+            self.ativa = i;
         }
     }
 
@@ -199,100 +282,375 @@ impl App {
         self.recentes.ids().get(c.indice).and_then(|&id| self.indice_do_id(id))
     }
 
-    fn dialogo_abrir(&mut self, ctx: &egui::Context) {
-        if let Some(ps) = rfd::FileDialog::new()
-            .add_filter("Markdown", &["md", "markdown", "txt"])
-            .pick_files()
-        {
-            for p in ps {
-                self.abrir(p, ctx);
+    fn executar(&mut self, acao: Acao, ctx: &egui::Context) {
+        let n = self.docs.len();
+        match acao {
+            Acao::Abrir => self.dialogo_abrir(ctx),
+            Acao::FecharAba => {
+                // Durante o ciclo, fecha a aba destacada no painel (como no Firefox).
+                let alvo = self.destacada().unwrap_or(self.ativa);
+                self.fechar(alvo);
             }
+            Acao::Recarregar => self.recarregar_ativa(),
+            Acao::AlternarSidebar => self.cfg.sidebar_aberta = !self.cfg.sidebar_aberta,
+            Acao::Voltar => self.navegar(true),
+            Acao::Avancar => self.navegar(false),
+            Acao::AbaProxima if n > 0 => self.ativa = (self.ativa + 1) % n,
+            Acao::AbaAnterior if n > 0 => self.ativa = (self.ativa + n - 1) % n,
+            Acao::AbaProxima | Acao::AbaAnterior => {}
+            Acao::Configuracoes => self.config_aberta = !self.config_aberta,
+            Acao::FecharPrograma => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// Na tela de configurações: a próxima tecla apertada vira o atalho da ação.
+    fn capturar_atalho(&mut self, ctx: &egui::Context) {
+        let Some(acao) = self.gravando else { return };
+        self.ctrl_tab_pendentes.clear();
+        let tecla = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+                _ => None,
+            })
+        });
+        if let Some((k, m)) = tecla {
+            if !(k == Key::Escape && m.is_none()) {
+                let atalho = KeyboardShortcut::new(config::normalizar_modificadores(m), k);
+                self.cfg.definir_atalho(acao, atalho);
+            }
+            self.gravando = None;
+            // Não deixa a tecla gravada disparar a ação nem fechar a janela.
+            ctx.input_mut(|i| i.events.clear());
         }
     }
 
     fn atalhos(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        let ctrl = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let usar = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
-
-        // Diagnóstico: com LEITOR_LOG definido, registra as teclas recebidas.
-        if let Ok(arq) = std::env::var("LEITOR_LOG") {
-            let linhas: Vec<String> = ctx.input(|i| {
-                i.events
-                    .iter()
-                    .filter_map(|e| match e {
-                        egui::Event::Key { key, pressed, modifiers, .. } => {
-                            Some(format!("{key:?} pressed={pressed} ctrl={} shift={}", modifiers.ctrl, modifiers.shift))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            });
-            if !linhas.is_empty() {
-                use std::io::Write;
-                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(arq) {
-                    for l in linhas {
-                        let _ = writeln!(f, "{l} | abas={} ativa={}", self.docs.len(), self.ativa);
-                    }
-                }
-            }
-        }
-
-        if usar(ctrl(Key::D)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if usar(ctrl(Key::O)) {
-            self.dialogo_abrir(ctx);
-        }
         // Ciclo do Ctrl+Tab: soltar o Ctrl confirma, Esc cancela.
         if self.ciclo.is_some() {
-            if usar(KeyboardShortcut::new(Modifiers::NONE, Key::Escape))
-                || usar(ctrl(Key::Escape))
-            {
+            let esc = ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Escape) || i.consume_key(Modifiers::COMMAND, Key::Escape)
+            });
+            if esc {
                 self.ciclo = None;
             } else if !ctx.input(|i| i.modifiers.command) {
                 self.confirmar_ciclo();
             }
         }
-        if usar(ctrl(Key::W)) {
-            // Durante o ciclo, fecha a aba destacada no painel (como no Firefox).
-            let alvo = self.destacada().unwrap_or(self.ativa);
-            self.fechar(alvo);
-        }
-        if usar(KeyboardShortcut::new(Modifiers::NONE, Key::F5)) {
-            if let Some(d) = self.docs.get_mut(self.ativa) {
-                d.recarregar();
-            }
-        }
+
         // Ctrl+Tab já foi separado em `raw_input_hook` (antes do egui ver a tecla).
         let agora = ctx.input(|i| i.time);
         for para_tras in std::mem::take(&mut self.ctrl_tab_pendentes) {
             self.ciclar(para_tras, agora);
         }
+
+        // Atalhos configuráveis. Os com mais modificadores primeiro, para Ctrl+Shift+X
+        // não ser pego por um Ctrl+X.
+        let mut lista: Vec<(Acao, KeyboardShortcut)> = Acao::TODAS.iter().map(|&a| (a, self.cfg.atalho(a))).collect();
+        lista.sort_by_key(|(_, s)| {
+            let m = s.modifiers;
+            std::cmp::Reverse(m.alt as u8 + m.shift as u8 + m.command as u8 + m.ctrl as u8 + m.mac_cmd as u8)
+        });
+        let disparadas: Vec<Acao> =
+            lista.into_iter().filter(|(_, s)| ctx.input_mut(|i| i.consume_shortcut(s))).map(|(a, _)| a).collect();
+        for a in disparadas {
+            self.executar(a, ctx);
+        }
+
+        // Fixos: Ctrl+1..8 vai para a aba N, Ctrl+9 para a última (como nos navegadores).
         let n = self.docs.len();
-        if n > 0 {
-            // Ctrl+PageUp/PageDown: ordem da barra de abas.
-            let anterior = usar(ctrl(Key::PageUp));
-            let proxima = usar(ctrl(Key::PageDown));
-            if anterior {
-                self.ativa = (self.ativa + n - 1) % n;
-            } else if proxima {
-                self.ativa = (self.ativa + 1) % n;
+        let numeros = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
+        for (i, k) in numeros.into_iter().enumerate() {
+            if ctx.input_mut(|inp| inp.consume_key(Modifiers::COMMAND, k)) && i < n {
+                self.ativa = i;
             }
-            let numeros = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
-            for (i, k) in numeros.into_iter().enumerate() {
-                if usar(ctrl(k)) && i < n {
-                    self.ativa = i;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Num9)) && n > 0 {
+            self.ativa = n - 1;
+        }
+    }
+
+    // ---------------------------------------------------------------- interface
+
+    fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let mut acoes: Vec<Acao> = Vec::new();
+        let (pode_voltar, pode_avancar) = (self.historico.pode_voltar(), self.historico.pode_avancar());
+        let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), d.pasta(), d.caminho.display().to_string()));
+        let cfg = &self.cfg;
+        let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
+
+        egui::TopBottomPanel::top("topo")
+            .exact_height(46.0)
+            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin::symmetric(8, 0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+
+                    let id_menu = ui.make_persistent_id("menu");
+                    let aberto = ui.memory(|m| m.is_popup_open(id_menu));
+                    let menu = icones::botao(ui, Icone::Menu, "Menu", true, aberto);
+                    if menu.clicked() {
+                        ui.memory_mut(|m| m.toggle_popup(id_menu));
+                    }
+                    egui::popup_below_widget(ui, id_menu, &menu, PopupCloseBehavior::CloseOnClick, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if item_menu(ui, "Abrir arquivos…", &atalho(Acao::Abrir)) {
+                            acoes.push(Acao::Abrir);
+                        }
+                        if item_menu(ui, "Recarregar", &atalho(Acao::Recarregar)) {
+                            acoes.push(Acao::Recarregar);
+                        }
+                        if item_menu(ui, "Fechar aba", &atalho(Acao::FecharAba)) {
+                            acoes.push(Acao::FecharAba);
+                        }
+                        ui.separator();
+                        if item_menu(ui, "Barra lateral", &atalho(Acao::AlternarSidebar)) {
+                            acoes.push(Acao::AlternarSidebar);
+                        }
+                        if item_menu(ui, "Configurações", &atalho(Acao::Configuracoes)) {
+                            acoes.push(Acao::Configuracoes);
+                        }
+                        ui.separator();
+                        if item_menu(ui, "Sair", &atalho(Acao::FecharPrograma)) {
+                            acoes.push(Acao::FecharPrograma);
+                        }
+                    });
+
+                    let dica_sidebar = format!("Barra lateral ({})", atalho(Acao::AlternarSidebar));
+                    if icones::botao(ui, Icone::Sidebar, &dica_sidebar, true, cfg.sidebar_aberta).clicked() {
+                        acoes.push(Acao::AlternarSidebar);
+                    }
+                    let dica = format!("Voltar ({})", atalho(Acao::Voltar));
+                    if icones::botao(ui, Icone::Voltar, &dica, pode_voltar, false).clicked() {
+                        acoes.push(Acao::Voltar);
+                    }
+                    let dica = format!("Avançar ({})", atalho(Acao::Avancar));
+                    if icones::botao(ui, Icone::Avancar, &dica, pode_avancar, false).clicked() {
+                        acoes.push(Acao::Avancar);
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let dica = format!("Configurações ({})", atalho(Acao::Configuracoes));
+                        if icones::botao(ui, Icone::Config, &dica, true, self.config_aberta).clicked() {
+                            acoes.push(Acao::Configuracoes);
+                        }
+                        let dica = format!("Recarregar ({})", atalho(Acao::Recarregar));
+                        if icones::botao(ui, Icone::Recarregar, &dica, doc.is_some(), false).clicked() {
+                            acoes.push(Acao::Recarregar);
+                        }
+                        ui.add_space(12.0);
+
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add_space(14.0);
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            match &doc {
+                                Some((nome, pasta, completo)) => {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(nome).strong().color(p.texto).size(14.5))
+                                            .wrap_mode(TextWrapMode::Truncate),
+                                    )
+                                    .on_hover_text(completo);
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
+                                                .wrap_mode(TextWrapMode::Truncate)
+                                                .sense(Sense::click()),
+                                        )
+                                        .on_hover_text("Clique para copiar o caminho");
+                                    if r.clicked() {
+                                        ctx.copy_text(completo.clone());
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new("Leitor MD").strong().color(p.texto).size(14.5));
+                                }
+                            }
+                        });
+                    });
+                });
+            });
+
+        for a in acoes {
+            self.executar(a, ctx);
+        }
+    }
+
+    fn sidebar(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let mut ativar = None;
+        let mut fechar = None;
+        let mut abrir = false;
+        let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
+
+        egui::SidePanel::left("sidebar")
+            .resizable(true)
+            .default_width(250.0)
+            .width_range(190.0..=440.0)
+            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 10, right: 10, top: 10, bottom: 10 }))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!("ABAS  {}", self.docs.len())).size(11.5).color(p.fraco).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icones::botao(ui, Icone::Mais, &dica_abrir, true, false).clicked() {
+                            abrir = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                if self.docs.is_empty() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Nenhum arquivo aberto").color(p.fraco));
+                    });
+                    return;
+                }
+
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (i, d) in self.docs.iter().enumerate() {
+                        let largura = ui.available_width();
+                        let (rect, resp) = ui.allocate_exact_size(vec2(largura, 48.0), Sense::click());
+                        let ativa = i == self.ativa;
+                        let sobre = ui.rect_contains_pointer(rect);
+
+                        // botão de fechar (por cima do item, então recebe o clique primeiro)
+                        let r_fechar = egui::Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(22.0, 22.0));
+                        let mostrar_x = sobre || ativa;
+                        let x = ui.interact(r_fechar, ui.id().with(("fechar", d.id)), Sense::click());
+
+                        if ui.is_rect_visible(rect) {
+                            let fundo = if ativa {
+                                p.selecionado
+                            } else if sobre {
+                                p.hover
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let pintor = ui.painter();
+                            pintor.rect_filled(rect, 9.0, fundo);
+
+                            let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(14.0, 16.0));
+                            let cor_icone = if ativa { p.destaque } else { p.fraco };
+                            icones::desenhar(pintor, r_icone, Icone::Documento, cor_icone);
+
+                            let x0 = rect.left() + 36.0;
+                            let largura_texto = rect.right() - x0 - if mostrar_x { 34.0 } else { 10.0 };
+                            let nome = texto_cortado(ui, &d.titulo(), FontId::proportional(14.0), p.texto, largura_texto);
+                            let pasta = texto_cortado(ui, &d.nome_da_pasta(), FontId::proportional(11.5), p.fraco, largura_texto);
+                            pintor.galley(egui::pos2(x0, rect.top() + 7.0), nome, p.texto);
+                            pintor.galley(egui::pos2(x0, rect.top() + 27.0), pasta, p.fraco);
+
+                            if mostrar_x {
+                                if x.hovered() {
+                                    pintor.rect_filled(r_fechar, 6.0, tema::misturar(fundo_ou(fundo, p.sidebar), p.texto, 0.1));
+                                }
+                                let cor_x = if x.hovered() { p.texto } else { p.fraco };
+                                icones::desenhar(pintor, r_fechar.shrink(6.0), Icone::Fechar, cor_x);
+                            }
+                        }
+
+                        if mostrar_x && x.clicked() {
+                            fechar = Some(i);
+                        } else if resp.clicked() {
+                            ativar = Some(i);
+                        }
+                        if resp.middle_clicked() {
+                            fechar = Some(i);
+                        }
+                        resp.on_hover_text(d.caminho.display().to_string());
+                    }
+                });
+            });
+
+        if abrir {
+            self.dialogo_abrir(ctx);
+        }
+        if let Some(i) = ativar {
+            self.ativa = i;
+        }
+        if let Some(i) = fechar {
+            self.fechar(i);
+        }
+    }
+
+    fn conteudo(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let mut abrir = false;
+        let largura_max = self.cfg.largura_texto;
+        let atalhos_dicas: Vec<(String, String)> = [
+            (Acao::Abrir, "Abrir arquivos"),
+            (Acao::AlternarSidebar, "Barra lateral"),
+            (Acao::Configuracoes, "Configurações"),
+        ]
+        .into_iter()
+        .map(|(a, t)| (ctx.format_shortcut(&self.cfg.atalho(a)), t.to_owned()))
+        .chain([("Ctrl+Tab".to_owned(), "Abas por uso recente".to_owned())])
+        .collect();
+
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.fundo)).show(ctx, |ui| {
+            match self.docs.get_mut(self.ativa) {
+                Some(d) => {
+                    // id_salt por arquivo: cada aba guarda a própria posição de rolagem.
+                    egui::ScrollArea::vertical()
+                        .id_salt(d.caminho.display().to_string())
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let disponivel = ui.available_width();
+                            let largura = largura_max.min(disponivel - 56.0).max(200.0);
+                            let margem = ((disponivel - largura) / 2.0).max(28.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(margem);
+                                ui.vertical(|ui| {
+                                    ui.set_width(largura);
+                                    ui.add_space(26.0);
+                                    CommonMarkViewer::new().show(ui, &mut d.cache, &d.texto);
+                                    ui.add_space(60.0);
+                                });
+                            });
+                        });
+                }
+                None => {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() * 0.28).max(30.0));
+                        ui.label(RichText::new("Leitor MD").size(30.0).strong().color(p.texto));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Abra ou arraste arquivos Markdown para começar").color(p.fraco));
+                        ui.add_space(22.0);
+                        let botao = egui::Button::new(RichText::new("Abrir arquivos").color(Color32::WHITE).size(15.0))
+                            .fill(p.destaque)
+                            .corner_radius(10.0)
+                            .min_size(vec2(170.0, 40.0));
+                        if ui.add(botao).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            abrir = true;
+                        }
+                        ui.add_space(28.0);
+                        for (tecla, texto) in &atalhos_dicas {
+                            ui.horizontal(|ui| {
+                                let total = 300.0;
+                                ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+                                ui.allocate_ui_with_layout(vec2(150.0, 22.0), Layout::right_to_left(Align::Center), |ui| {
+                                    egui::Frame::new()
+                                        .fill(p.codigo)
+                                        .corner_radius(5.0)
+                                        .inner_margin(Margin::symmetric(6, 2))
+                                        .show(ui, |ui| ui.label(RichText::new(tecla).monospace().size(12.0).color(p.texto)));
+                                });
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(texto).color(p.fraco));
+                            });
+                        }
+                    });
                 }
             }
-            if usar(ctrl(Key::Num9)) {
-                self.ativa = n - 1; // como nos navegadores: Ctrl+9 = última aba
-            }
+        });
+
+        if abrir {
+            self.dialogo_abrir(ctx);
         }
     }
 
     /// Painel no centro da janela com as abas em ordem de uso, enquanto o Ctrl está segurado.
-    fn painel_ciclo(&mut self, ctx: &egui::Context) {
+    fn painel_ciclo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let Some(c) = self.ciclo else { return };
         let decorrido = ctx.input(|i| i.time) - c.inicio;
         if decorrido < ATRASO_PAINEL {
@@ -302,17 +660,34 @@ impl App {
         let mut escolhida = None;
         egui::Area::new(egui::Id::new("painel_ctrl_tab"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).inner_margin(12.0).show(ui, |ui| {
-                    ui.set_min_width(320.0);
-                    ui.label(egui::RichText::new("Abas recentes").weak());
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(10.0).corner_radius(12.0).show(ui, |ui| {
+                    ui.set_width(340.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("ABAS RECENTES").size(11.5).strong().color(p.fraco));
+                    });
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         for (pos, &id) in self.recentes.ids().iter().enumerate() {
                             let Some(d) = self.docs.iter().find(|d| d.id == id) else { continue };
-                            let resp = ui.selectable_label(pos == c.indice, d.titulo());
-                            if pos == c.indice {
+                            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+                            let marcada = pos == c.indice;
+                            let fundo = if marcada {
+                                tema::misturar(p.janela, p.destaque, 0.18)
+                            } else if resp.hovered() {
+                                p.hover
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            ui.painter().rect_filled(rect, 8.0, fundo);
+                            let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(12.0, 14.0));
+                            icones::desenhar(ui.painter(), r_icone, Icone::Documento, if marcada { p.destaque } else { p.fraco });
+                            let g = texto_cortado(ui, &d.titulo(), FontId::proportional(14.0), p.texto, rect.width() - 44.0);
+                            ui.painter().galley(egui::pos2(rect.left() + 32.0, rect.center().y - g.size().y / 2.0), g, p.texto);
+                            if marcada {
                                 resp.scroll_to_me(None);
                             }
                             if resp.clicked() {
@@ -330,30 +705,167 @@ impl App {
         }
     }
 
-    fn barra_de_abas(&mut self, ui: &mut egui::Ui) {
-        let mut fechar = None;
-        egui::ScrollArea::horizontal().id_salt("abas").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (i, d) in self.docs.iter().enumerate() {
-                    let resp = ui
-                        .selectable_label(i == self.ativa, d.titulo())
-                        .on_hover_text(d.caminho.display().to_string());
-                    if resp.clicked() {
-                        self.ativa = i;
-                    }
-                    if resp.middle_clicked() {
-                        fechar = Some(i);
-                    }
-                    if ui.small_button("✕").on_hover_text("Fechar (Ctrl+W)").clicked() {
-                        fechar = Some(i);
-                    }
-                    ui.separator();
-                }
-            });
-        });
-        if let Some(i) = fechar {
-            self.fechar(i);
+    fn janela_config(&mut self, ctx: &egui::Context, p: &Paleta) {
+        if !self.config_aberta {
+            return;
         }
+        let resp = egui::Modal::new(egui::Id::new("configuracoes"))
+            .backdrop_color(Color32::from_black_alpha(70))
+            .frame(egui::Frame::popup(&ctx.style()).fill(p.janela).corner_radius(14.0).inner_margin(20.0))
+            .show(ctx, |ui| {
+                ui.set_width(540.0);
+                let mut fechar = false;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Configurações").size(20.0).strong().color(p.texto));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icones::botao(ui, Icone::Fechar, "Fechar (Esc)", true, false).clicked() {
+                            fechar = true;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    for (aba, nome) in [(AbaConfig::Aparencia, "Aparência"), (AbaConfig::Atalhos, "Atalhos")] {
+                        let sel = self.aba_config == aba;
+                        let texto = RichText::new(nome).color(if sel { p.texto } else { p.fraco });
+                        if ui.add(egui::Button::new(texto).selected(sel).min_size(vec2(96.0, 30.0))).clicked() {
+                            self.aba_config = aba;
+                            self.gravando = None;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, true]).show(ui, |ui| {
+                    match self.aba_config {
+                        AbaConfig::Aparencia => self.config_aparencia(ui, p),
+                        AbaConfig::Atalhos => self.config_atalhos(ui, p),
+                    }
+                });
+                fechar
+            });
+        if (resp.inner || resp.should_close()) && self.gravando.is_none() {
+            self.config_aberta = false;
+        }
+    }
+
+    fn config_aparencia(&mut self, ui: &mut Ui, p: &Paleta) {
+        let titulo = |ui: &mut Ui, t: &str| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(t).strong().color(p.texto));
+            ui.add_space(2.0);
+        };
+
+        titulo(ui, "Tema");
+        ui.horizontal(|ui| {
+            for (t, nome) in [(Tema::Sistema, "Sistema"), (Tema::Claro, "Claro"), (Tema::Escuro, "Escuro")] {
+                if ui.add(egui::Button::new(nome).selected(self.cfg.tema == t).min_size(vec2(90.0, 30.0))).clicked() {
+                    self.cfg.tema = t;
+                }
+            }
+        });
+
+        titulo(ui, "Cor de destaque");
+        ui.horizontal(|ui| {
+            for (nome, cor) in CORES {
+                let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                let c = Color32::from_rgb(cor[0], cor[1], cor[2]);
+                if self.cfg.destaque == cor {
+                    ui.painter().circle_stroke(rect.center(), 14.0, Stroke::new(2.0_f32, c));
+                }
+                ui.painter().circle_filled(rect.center(), if resp.hovered() { 11.0 } else { 10.0 }, c);
+                if resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.cfg.destaque = cor;
+                }
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new("Personalizada").color(p.fraco));
+            ui.color_edit_button_srgb(&mut self.cfg.destaque);
+        });
+
+        titulo(ui, "Tamanho do texto");
+        ui.add(egui::Slider::new(&mut self.cfg.tamanho_texto, 12.0..=22.0).step_by(0.5).suffix(" px"));
+
+        titulo(ui, "Largura máxima do texto");
+        ui.add(egui::Slider::new(&mut self.cfg.largura_texto, 560.0..=1400.0).step_by(20.0).suffix(" px"));
+
+        ui.add_space(16.0);
+        if ui.button("Restaurar aparência padrão").clicked() {
+            let padrao = Config::default();
+            self.cfg.tema = padrao.tema;
+            self.cfg.destaque = padrao.destaque;
+            self.cfg.tamanho_texto = padrao.tamanho_texto;
+            self.cfg.largura_texto = padrao.largura_texto;
+        }
+    }
+
+    fn config_atalhos(&mut self, ui: &mut Ui, p: &Paleta) {
+        ui.label(RichText::new("Clique num atalho e pressione a nova combinação. Esc cancela.").color(p.fraco));
+        ui.add_space(8.0);
+        let ctx = ui.ctx().clone();
+        egui::Grid::new("grade_atalhos").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
+            for a in Acao::TODAS {
+                ui.label(RichText::new(a.nome()).color(p.texto));
+                let gravando = self.gravando == Some(a);
+                let texto = if gravando { "Pressione as teclas…".to_owned() } else { ctx.format_shortcut(&self.cfg.atalho(a)) };
+                let rotulo = if gravando {
+                    RichText::new(texto).color(p.destaque)
+                } else {
+                    RichText::new(texto).monospace().color(p.texto)
+                };
+                let mut botao = egui::Button::new(rotulo).min_size(vec2(170.0, 28.0));
+                if gravando {
+                    botao = botao.stroke(Stroke::new(1.5_f32, p.destaque));
+                }
+                if ui.add(botao).clicked() {
+                    self.gravando = if gravando { None } else { Some(a) };
+                }
+                ui.horizontal(|ui| {
+                    if self.cfg.atalhos.contains_key(&a) {
+                        let dica = format!("Voltar ao padrão ({})", ctx.format_shortcut(&a.padrao()));
+                        if icones::botao(ui, Icone::Recarregar, &dica, true, false).clicked() {
+                            self.cfg.atalhos.remove(&a);
+                        }
+                    }
+                    if let Some(outra) = self.cfg.conflito(a) {
+                        ui.label(RichText::new(format!("Conflito com \"{}\"", outra.nome())).color(ui.visuals().error_fg_color).size(12.0));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(14.0);
+        ui.label(RichText::new("Fixos").strong().color(p.texto));
+        ui.add_space(4.0);
+        egui::Grid::new("grade_fixos").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+            for (tecla, texto) in [
+                ("Ctrl+Tab / Ctrl+Shift+Tab", "Abas por uso recente (segure o Ctrl)"),
+                ("Ctrl+1 … Ctrl+8", "Ir para a aba N"),
+                ("Ctrl+9", "Ir para a última aba"),
+                ("Botão do meio", "Fechar a aba clicada"),
+            ] {
+                ui.label(RichText::new(tecla).monospace().color(p.texto));
+                ui.label(RichText::new(texto).color(p.fraco));
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(16.0);
+        if ui.button("Restaurar atalhos padrão").clicked() {
+            self.cfg.atalhos.clear();
+            self.gravando = None;
+        }
+    }
+}
+
+/// Cor de fundo efetiva: se o item não tem fundo próprio, usa a da sidebar.
+fn fundo_ou(fundo: Color32, padrao: Color32) -> Color32 {
+    if fundo == Color32::TRANSPARENT {
+        padrao
+    } else {
+        fundo
     }
 }
 
@@ -364,8 +876,7 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.events.retain(|e| match e {
             egui::Event::Key { key, physical_key, pressed, modifiers, .. }
-                if modifiers.command
-                    && (*key == egui::Key::Tab || *physical_key == Some(egui::Key::Tab)) =>
+                if modifiers.command && (*key == Key::Tab || *physical_key == Some(Key::Tab)) =>
             {
                 if *pressed {
                     self.ctrl_tab_pendentes.push(modifiers.shift);
@@ -376,16 +887,28 @@ impl eframe::App for App {
         });
     }
 
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, CHAVE_CONFIG, &self.cfg);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.cfg_aplicada.as_ref() != Some(&self.cfg) {
+            tema::aplicar(ctx, &self.cfg);
+            self.cfg_aplicada = Some(self.cfg.clone());
+        }
+
         for d in &mut self.docs {
             d.verificar_mudancas();
         }
 
-        self.atalhos(ctx);
+        if self.gravando.is_some() {
+            self.capturar_atalho(ctx);
+        } else {
+            self.atalhos(ctx);
+        }
 
         // Arquivos vindos de outra execução: abre como abas e traz a janela para a frente.
-        let pedidos: Vec<Vec<PathBuf>> =
-            self.externos.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        let pedidos: Vec<Vec<PathBuf>> = self.externos.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         if !pedidos.is_empty() {
             for p in pedidos.into_iter().flatten() {
                 self.abrir(p, ctx);
@@ -395,19 +918,18 @@ impl eframe::App for App {
         }
 
         // Arrastar e soltar: cada arquivo vira uma aba.
-        let soltos: Vec<PathBuf> =
-            ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let soltos: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in soltos {
             self.abrir(p, ctx);
         }
 
-        // Fora do ciclo, a aba ativa é sempre a mais recente.
+        // Fora do ciclo, a aba ativa é sempre a mais recente e entra no histórico.
         if self.ciclo.is_none() {
             if let Some(id) = self.docs.get(self.ativa).map(|d| d.id) {
                 self.recentes.tocar(id);
+                self.historico.visitar(id);
             }
         }
-        self.painel_ciclo(ctx);
 
         // Título da janela acompanha a aba ativa.
         let titulo = match self.docs.get(self.ativa) {
@@ -420,40 +942,14 @@ impl eframe::App for App {
             ctx.request_repaint(); // aplica o novo título já, sem esperar o próximo evento
         }
 
-        egui::TopBottomPanel::top("barra").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("📂 Abrir").on_hover_text("Ctrl+O").clicked() {
-                    self.dialogo_abrir(ctx);
-                }
-                if ui.button("🔄 Recarregar").on_hover_text("F5").clicked() {
-                    if let Some(d) = self.docs.get_mut(self.ativa) {
-                        d.recarregar();
-                    }
-                }
-                ui.separator();
-                egui::widgets::global_theme_preference_buttons(ui);
-                if let Some(d) = self.docs.get(self.ativa) {
-                    ui.separator();
-                    ui.label(egui::RichText::new(d.caminho.display().to_string()).weak());
-                }
-            });
-            if !self.docs.is_empty() {
-                ui.separator();
-                self.barra_de_abas(ui);
-            }
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // id_salt por arquivo: cada aba guarda a própria posição de rolagem.
-            let (id, cache, texto) = match self.docs.get_mut(self.ativa) {
-                Some(d) => (d.caminho.display().to_string(), &mut d.cache, d.texto.as_str()),
-                None => ("boas_vindas".to_owned(), &mut self.boas_vindas, BOAS_VINDAS),
-            };
-            egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
-                ui.set_max_width(900.0);
-                CommonMarkViewer::new().show(ui, cache, texto);
-            });
-        });
+        let p = Paleta::atual(ctx, &self.cfg);
+        self.topo(ctx, &p);
+        if self.cfg.sidebar_aberta {
+            self.sidebar(ctx, &p);
+        }
+        self.conteudo(ctx, &p);
+        self.painel_ciclo(ctx, &p);
+        self.janela_config(ctx, &p);
     }
 }
 
@@ -481,7 +977,8 @@ fn main() -> eframe::Result {
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Leitor MD")
-            .with_inner_size([900.0, 700.0])
+            .with_inner_size([1100.0, 760.0])
+            .with_min_inner_size([560.0, 360.0])
             .with_drag_and_drop(true),
         ..Default::default()
     };
@@ -489,7 +986,7 @@ fn main() -> eframe::Result {
         "Leitor MD",
         opcoes,
         Box::new(move |cc| {
-            let mut app = App::default();
+            let mut app = App::new(cc);
             if let Some(l) = listener {
                 let (tx, rx) = channel();
                 let ctx = cc.egui_ctx.clone();

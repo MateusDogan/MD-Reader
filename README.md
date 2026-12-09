@@ -2,7 +2,7 @@
 
 Leitor de Markdown leve e nativo, em Rust, para Windows e Linux (Debian).
 Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
-[egui](https://github.com/emilk/egui). O binário de release tem cerca de 6,6 MB.
+[egui](https://github.com/emilk/egui). O binário de release tem cerca de 7 MB.
 
 ## Recursos
 
@@ -13,19 +13,34 @@ Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 - Instância única: abrir outro `.md` (por duplo clique, por exemplo) vira uma aba
   na janela que já está aberta.
 - Recarrega sozinho quando o arquivo é salvo em outro editor.
-- Arrastar e soltar arquivos, tema claro ou escuro.
+- Arrastar e soltar arquivos.
+- Visual em tons quentes, no estilo do app do Claude: barra lateral com as abas
+  (pode ser escondida), barra superior com menu, voltar/avançar, nome e caminho do arquivo.
+- Configurações (engrenagem ou `Ctrl+,`): tema (sistema, claro ou escuro), cor de
+  destaque, tamanho e largura do texto, e **atalhos personalizáveis**. Tudo fica salvo
+  entre sessões.
 
 ## Atalhos
+
+Os atalhos abaixo são os padrões; todos podem ser trocados em Configurações → Atalhos.
 
 | Atalho | Ação |
 |---|---|
 | `Ctrl+O` | Abrir arquivos |
 | `Ctrl+W` | Fechar a aba atual (durante o Ctrl+Tab, fecha a aba destacada) |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Percorrer as abas por uso recente; soltar o Ctrl confirma, `Esc` cancela |
-| `Ctrl+PageDown` / `Ctrl+PageUp` | Próxima / anterior na ordem da barra |
-| `Ctrl+1` … `Ctrl+8`, `Ctrl+9` | Ir para a aba N / para a última |
 | `F5` | Recarregar |
+| `Ctrl+B` | Mostrar/ocultar a barra lateral |
+| `Alt+←` / `Alt+→` | Voltar / avançar no histórico de abas |
+| `Ctrl+PageDown` / `Ctrl+PageUp` | Próxima / anterior na ordem da barra |
+| `Ctrl+,` | Configurações |
 | `Ctrl+D` | Fechar o programa |
+
+Fixos:
+
+| Atalho | Ação |
+|---|---|
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Percorrer as abas por uso recente; soltar o Ctrl confirma, `Esc` cancela |
+| `Ctrl+1` … `Ctrl+8`, `Ctrl+9` | Ir para a aba N / para a última |
 | Botão do meio na aba | Fechar a aba |
 
 ## Compilar
