@@ -24,6 +24,12 @@ use std::{
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 /// Commit de onde este executável foi compilado (`+` = com mudanças não commitadas).
+/// `a` é uma versão maior que `b`? ("0.10.0" > "0.9.1"; partes que não são número valem 0.)
+fn mais_nova(a: &str, b: &str) -> bool {
+    let partes = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    partes(a) > partes(b)
+}
+
 pub const COMPILACAO: &str = env!("LEITOR_COMPILACAO");
 /// Endereço do repositório (campo `repository` do Cargo.toml).
 pub const REPOSITORIO: &str = env!("CARGO_PKG_REPOSITORY");
@@ -269,7 +275,7 @@ fn baixar_e_instalar(api: &str, nome: &str, temp: &Path) -> Result<String, Strin
     let texto = fs::read_to_string(&json).map_err(|e| e.to_string())?;
     let release: Release = serde_json::from_str(&texto).map_err(|e| format!("resposta inesperada do GitHub: {e}"))?;
     let versao = release.tag_name.trim_start_matches('v').to_owned();
-    if versao == VERSAO {
+    if !mais_nova(&versao, VERSAO) {
         return Ok(format!("Já está na versão mais nova ({VERSAO})."));
     }
     let arquivo = release
@@ -577,6 +583,14 @@ mod sistema {
 
     #[cfg(test)]
     mod testes {
+    #[test]
+    fn compara_versoes() {
+        assert!(super::mais_nova("0.2.1", "0.2.0"));
+        assert!(super::mais_nova("0.10.0", "0.9.9"));
+        assert!(!super::mais_nova("0.2.0", "0.2.1"));
+        assert!(!super::mais_nova("0.2.0", "0.2.0"));
+    }
+
         use super::*;
 
         /// Registra e desregistra numa chave temporária do HKCU (não mexe nas associações de verdade).
