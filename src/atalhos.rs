@@ -46,6 +46,8 @@ impl App {
             Acao::AbaProxima | Acao::AbaAnterior => {}
             Acao::Configuracoes => self.config_aberta = !self.config_aberta,
             Acao::Sobre => self.sobre_aberto = !self.sobre_aberto,
+            Acao::AbrirPorNome => self.nome_busca = Some(BuscaNome::nova()),
+            Acao::AlternarArvore => self.cfg.arvore_aberta = !self.cfg.arvore_aberta,
             Acao::VerFonte => {
                 if let Some(d) = self.docs.get_mut(self.ativa) {
                     d.fonte = !d.fonte;
@@ -123,6 +125,7 @@ impl App {
             && self.busca.is_none()
             && !self.config_aberta
             && !self.sobre_aberto
+            && self.nome_busca.is_none()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.alternar_foco(ctx);
@@ -174,6 +177,7 @@ impl App {
             || self.ciclo.is_some()
             || self.config_aberta
             || self.sobre_aberto
+            || self.nome_busca.is_some()
             || ctx.wants_keyboard_input()
         {
             return;

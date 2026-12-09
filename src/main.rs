@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod arquivos;
 mod atalhos;
 mod documento;
+mod ui_arquivos;
 mod ui_barras;
 mod ui_config;
 mod ui_conteudo;
@@ -43,6 +45,7 @@ use std::{
 };
 use tema::Paleta;
 use atalhos::*;
+use ui_arquivos::*;
 use documento::*;
 use ui_barras::*;
 use ui_config::*;
@@ -75,6 +78,10 @@ struct App {
     config_aberta: bool,
     /// Janela "Sobre" (versão, repositório, licença).
     sobre_aberto: bool,
+    /// Janela do Ctrl+P (abrir arquivo por nome).
+    nome_busca: Option<BuscaNome>,
+    /// Árvore de pastas da barra lateral.
+    arvore: Arvore,
     aba_config: AbaConfig,
     /// Ação cujo atalho está sendo gravado na tela de configurações.
     gravando: Option<Acao>,
@@ -476,6 +483,7 @@ impl eframe::App for App {
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
         self.janela_sobre(ctx, &p);
+        self.janela_busca_nome(ctx, &p);
         self.mostrar_aviso(ctx, &p);
         borda_da_janela(ctx, &p);
         bordas_redimensionar(ctx);

@@ -166,6 +166,7 @@ impl App {
                 ("Fechar aba", Acao::FecharAba),
                 ("Abrir no editor", Acao::AbrirNoEditor),
                 ("Ver o Markdown", Acao::VerFonte),
+                ("Abrir por nome…", Acao::AbrirPorNome),
                 ("Buscar…", Acao::Buscar),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
@@ -176,6 +177,7 @@ impl App {
             for (rotulo, a) in [
                 ("Barra lateral", Acao::AlternarSidebar),
                 ("Sumário", Acao::AlternarSumario),
+                ("Árvore de pastas", Acao::AlternarArvore),
                 ("Configurações", Acao::Configuracoes),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
@@ -679,6 +681,9 @@ impl App {
 
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     mover = self.lista_de_abas(ui, p, &mut ativar, &mut fechar);
+                    if self.cfg.arvore_aberta {
+                        self.arvore_ui(ui, p);
+                    }
                 });
             });
 

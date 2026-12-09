@@ -52,3 +52,16 @@ winreg = "0.55"
 [patch.crates-io]
 egui_commonmark_backend = { path = "vendor/egui_commonmark_backend" }
 egui_commonmark = { path = "vendor/egui_commonmark" }
+
+# Pacote .deb (cargo install cargo-deb && cargo build --release && cargo deb --no-build)
+[package.metadata.deb]
+maintainer = "MateusDogan <MateusDogan@users.noreply.github.com>"
+section = "text"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/leitor_md", "usr/bin/", "755"],
+    ["assets/leitor-md.desktop", "usr/share/applications/", "644"],
+    ["assets/leitor-md.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["LICENSE", "usr/share/doc/leitor-md/copyright", "644"],
+]

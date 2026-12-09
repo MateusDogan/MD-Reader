@@ -203,9 +203,13 @@ botão de copiar caminho no topo (`Icone::Copiar`/`Check`), nomes sem `.md` (`se
 trilho dos sliders visível e atalhos exibidos como `Ctrl+,` e `Alt+←` (`formatar_atalho`).
 Conferido pelo modo de teste: configurações (aparência e atalhos), menu ☰, Voltar, botão de copiar.
 
-Falta (backlog redefinido em 2026-12-09; ver tabela do README):
-1. #18 conferir à mão no Windows 11; #12 Debian.
-2. #16 árvore de pastas e #27 Ctrl+P por nome em todo o PC (via Everything/plocate/fd, sem indexador próprio).
-3. #24 só `<br>` e `<kbd>`; #28 acessibilidade básica.
+Feito em 2026-12-09 (segunda parte): #16 árvore de pastas (`ui_arquivos.rs`), #27 Ctrl+P (`arquivos.rs`),
+#24 `<br>`/`<kbd>` (vendor, marcado "Leitor MD"), #28 contraste (teste em `tema.rs`, `destaque_texto`) e nomes
+acessíveis (`widget_info`), #12 job `debian:12` na CI e pacote `.deb` (`cargo deb`, no `release.yml`).
+Nada disso foi visto na janela: o usuário confere a olho. Os testes só cobrem a lógica.
+
+Falta:
+1. #18 conferir à mão no Windows 11 e, junto, a árvore, o Ctrl+P e os botões novos.
+2. #12 abrir a janela num Debian de verdade (Wayland); ver se o job `debian` da CI passou.
 Fora do escopo (decisão do usuário): exportar, KaTeX/Mermaid, temas extras, busca no conteúdo, assinar o `.exe`,
 interface em inglês. Distribuição só pelo git.

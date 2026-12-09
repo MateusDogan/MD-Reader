@@ -94,3 +94,32 @@ jobs:
           Start-Sleep -Seconds 6  # o executável em uso é apagado logo depois que o processo sai
           if (Test-Path $exe) { throw "o executável continua instalado" }
           if (Test-Path 'HKCU:\Software\Classes\LeitorMD.md') { throw "o registro continua lá" }
+
+  debian:
+    name: Debian 12
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - name: Pacotes do sistema
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential xdg-utils desktop-file-utils
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Testes
+        run: cargo test --locked
+      - name: Compilar
+        run: cargo build --locked
+      - name: Instalar, conferir e desinstalar
+        run: |
+          target/debug/leitor_md --instalar
+          test -x ~/.local/bin/leitor_md
+          desktop-file-validate ~/.local/share/applications/leitor-md.desktop
+          ~/.local/bin/leitor_md --versao
+          ~/.local/bin/leitor_md --desinstalar
+          test ! -e ~/.local/bin/leitor_md
+      - name: Validar o atalho do pacote .deb
+        run: desktop-file-validate assets/leitor-md.desktop

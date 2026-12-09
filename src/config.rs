@@ -26,10 +26,12 @@ pub enum Acao {
     ModoFoco,
     Sobre,
     VerFonte,
+    AbrirPorNome,
+    AlternarArvore,
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 19] = [
+    pub const TODAS: [Acao; 21] = [
         Acao::Abrir,
         Acao::FecharAba,
         Acao::Recarregar,
@@ -49,6 +51,8 @@ impl Acao {
         Acao::ModoFoco,
         Acao::Sobre,
         Acao::VerFonte,
+        Acao::AbrirPorNome,
+        Acao::AlternarArvore,
     ];
 
     pub fn nome(self) -> &'static str {
@@ -72,6 +76,8 @@ impl Acao {
             Acao::ModoFoco => "Modo foco",
             Acao::Sobre => "Sobre o Leitor MD",
             Acao::VerFonte => "Ver o Markdown (código-fonte)",
+            Acao::AbrirPorNome => "Abrir arquivo por nome",
+            Acao::AlternarArvore => "Mostrar/ocultar a árvore de pastas",
         }
     }
 
@@ -98,6 +104,8 @@ impl Acao {
             Acao::ModoFoco => KeyboardShortcut::new(Modifiers::NONE, Key::F11),
             Acao::Sobre => KeyboardShortcut::new(Modifiers::NONE, Key::F1),
             Acao::VerFonte => ctrl(Key::U),
+            Acao::AbrirPorNome => ctrl(Key::P),
+            Acao::AlternarArvore => KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::E),
         }
     }
 }
@@ -141,6 +149,8 @@ pub struct Config {
     pub largura_texto: f32,
     pub sidebar_aberta: bool,
     pub sumario_aberto: bool,
+    /// Árvore de pastas na barra lateral, abaixo das abas.
+    pub arvore_aberta: bool,
     /// Reabrir as abas da última sessão ao iniciar.
     pub restaurar_sessao: bool,
     /// O modo foco também põe a janela em tela cheia.
@@ -164,6 +174,7 @@ impl Default for Config {
             largura_texto: 720.0,
             sidebar_aberta: true,
             sumario_aberto: false,
+            arvore_aberta: true,
             restaurar_sessao: true,
             foco_tela_cheia: true,
             fechar_com_ultima_aba: true,

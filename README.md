@@ -74,6 +74,7 @@ ou instale [a partir do código](#compilar).
 - Teclas de leitura: `j`/`k` e setas, `Espaço`/`Shift+Espaço`, `PageUp`/`PageDown`, `g`/`Home` e `G`/`End`.
 - Arquivos fora do UTF-8 (UTF-16, Windows-1252) abrem convertidos, com a codificação indicada no topo.
 - Documentos grandes: só as seções perto da tela são desenhadas.
+- `<br>` e `<kbd>` dentro do Markdown viram quebra de linha e código.
 - Janela "Sobre" (`F1`). No Windows 11: cantos arredondados, sombra e Snap Layouts no botão de maximizar.
 - Modo foco (`F11`): só o texto, em tela cheia (opcional). Encostar o mouse no alto mostra uma barra para sair.
 
@@ -84,6 +85,8 @@ ou instale [a partir do código](#compilar).
 - Instância única: abrir outro `.md` (por duplo clique, por exemplo) vira uma aba na janela aberta.
 - Recarrega sozinho quando o arquivo é salvo em outro editor; arrastar arquivos para a janela abre cada um numa aba.
 - Sessão: reabre as abas da última vez, cada uma na rolagem em que estava. Recentes no menu ☰ e na tela inicial.
+- Árvore da pasta do arquivo ativo na barra lateral, abaixo das abas (só pastas com Markdown; `Ctrl+Shift+E` mostra ou esconde).
+- `Ctrl+P`: abrir arquivo por nome em todo o PC. Usa o Everything (`es.exe`) no Windows e `plocate`, `locate` ou `fd` no Linux; sem eles, busca só na pasta do arquivo aberto.
 - Abrir no editor externo (`Ctrl+E`, editor configurável).
 - Nomes sem a extensão `.md` nas abas e no topo; ao lado do nome, o caminho com um botão para copiá-lo.
 
@@ -101,6 +104,8 @@ Os padrões abaixo podem ser trocados em Configurações → Atalhos.
 | Atalho | Ação |
 |---|---|
 | `Ctrl+O` | Abrir arquivos |
+| `Ctrl+P` | Abrir arquivo por nome |
+| `Ctrl+Shift+E` | Mostrar/ocultar a árvore de pastas |
 | `Ctrl+W` | Fechar a aba atual (durante o Ctrl+Tab, a aba destacada). Na última aba, fecha o programa |
 | `F5` | Recarregar |
 | `Ctrl+B` | Mostrar/ocultar a barra lateral |
@@ -210,6 +215,8 @@ Num repositório privado, os minutos de Actions saem da cota da conta (no plano 
 | `src/atalhos.rs` | Ações, atalhos de teclado, gravação de atalhos e teclas de leitura |
 | `src/ui_barras.rs` | Topo, barra lateral, abas, menu ☰, modo foco e bordas da janela |
 | `src/ui_conteudo.rs` | Texto do documento, busca, sumário e painel do Ctrl+Tab |
+| `src/arquivos.rs` | Busca de arquivos por nome (Everything, plocate, fd) e listagem da árvore |
+| `src/ui_arquivos.rs` | Árvore de pastas e janela do `Ctrl+P` |
 | `src/ui_config.rs` | Janelas de Configurações e Sobre |
 | `src/config.rs` | Configuração salva e ações com atalho |
 | `src/markdown.rs` | Análise do Markdown: front-matter, seções, títulos, links internos e busca |
@@ -231,11 +238,7 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | # | Prioridade | Pendência |
 |---|---|---|
 | [#18](https://github.com/MateusDogan/MD-Reader/issues/18) | P2 | Conferir à mão no Windows 11: bordas, tela cheia, janela vindo para a frente, Snap Layouts e gravação de atalhos |
-| [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar de verdade, Wayland, CI em `debian:12` e pacote `.deb` |
-| [#27](https://github.com/MateusDogan/MD-Reader/issues/27) | P3 | `Ctrl+P`: abrir arquivo por nome em todo o PC (Everything, `plocate` ou `fd`) |
-| [#16](https://github.com/MateusDogan/MD-Reader/issues/16) | P4 | Árvore da pasta na barra lateral |
-| [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | HTML básico no Markdown (só `<br>` e `<kbd>`) |
-| [#28](https://github.com/MateusDogan/MD-Reader/issues/28) | P4 | Acessibilidade básica: contraste, nomes para leitores de tela e teclado |
+| [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar a janela de verdade (incluindo Wayland). A CI em `debian:12` e o `.deb` já existem |
 
 Fora do escopo, por decisão: exportar (HTML/PDF/imprimir), fórmulas e diagramas, temas extras,
 busca no conteúdo das pastas, assinar o `.exe` e interface em inglês. A distribuição é pelo git.
