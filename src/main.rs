@@ -129,11 +129,17 @@ impl Documento {
         Some(y0 + (y1 - y0) * fracao)
     }
 
+    /// Nome para mostrar: o arquivo sem `.md`/`.markdown` (todos os arquivos daqui são Markdown).
     fn titulo(&self) -> String {
-        self.caminho
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.caminho.display().to_string())
+        match self.caminho.file_name() {
+            Some(n) => sem_extensao(&n.to_string_lossy()),
+            None => self.caminho.display().to_string(),
+        }
+    }
+
+    /// Nome completo do arquivo, como está no disco (para os links `arquivo.md#titulo`).
+    fn nome_arquivo(&self) -> String {
+        self.caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
 
@@ -642,7 +648,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.foco));
         }
         if self.foco {
-            let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+            let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::ModoFoco));
             self.aviso = Some((format!("Modo foco: {atalho} ou Esc para sair"), ctx.input(|i| i.time)));
         }
     }
@@ -774,7 +780,7 @@ impl App {
     fn botoes_nav(&self, ui: &mut egui::Ui, acoes: &mut Vec<Acao>) {
         let ctx = ui.ctx().clone();
         let cfg = &self.cfg;
-        let atalho = |a: Acao| ctx.format_shortcut(&cfg.atalho(a));
+        let atalho = |a: Acao| formatar_atalho(&ctx, &cfg.atalho(a));
         ui.spacing_mut().item_spacing.x = 2.0;
 
         let id_menu = ui.make_persistent_id("menu");
@@ -812,7 +818,7 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("   Recentes").size(11.5).color(ui.visuals().weak_text_color()));
                 for p in recentes {
-                    let nome = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let nome = p.file_name().map(|n| sem_extensao(&n.to_string_lossy())).unwrap_or_default();
                     let pasta = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     if item_menu(ui, &nome, &pasta) {
                         self.abrir_pendentes.borrow_mut().push(p);
@@ -837,7 +843,7 @@ impl App {
     /// Menu da engrenagem (pé da barra lateral): configurações, tema, tamanho do texto e vista.
     fn menu_opcoes(&self, ui: &mut Ui, p: &Paleta, acoes: &mut Vec<Acao>, tema: &mut Option<Tema>, atalhos: &mut bool) {
         let ctx = ui.ctx().clone();
-        let atalho = |a: Acao| ctx.format_shortcut(&self.cfg.atalho(a));
+        let atalho = |a: Acao| formatar_atalho(&ctx, &self.cfg.atalho(a));
         ui.set_min_width(250.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         let fechar = |ui: &mut Ui| ui.memory_mut(|m| m.close_popup());
@@ -922,7 +928,7 @@ impl App {
             return;
         }
         let titulo = self.docs.get(self.ativa).map_or_else(|| "Leitor MD".to_owned(), |d| d.titulo());
-        let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+        let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::ModoFoco));
         let tela_cheia = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let mut sair = false;
         egui::Area::new(id)
@@ -969,7 +975,7 @@ impl App {
                 etiquetas.push((c, "O arquivo não está em UTF-8; foi convertido para exibir".to_owned()));
             }
             if d.fonte {
-                let atalho = ctx.format_shortcut(&self.cfg.atalho(Acao::VerFonte));
+                let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::VerFonte));
                 etiquetas.push(("Markdown", format!("Mostrando o código-fonte ({atalho} volta ao texto)")));
             }
         }
@@ -1014,15 +1020,30 @@ impl App {
                                             .selectable(false),
                                     )
                                     .on_hover_text(completo);
+                                    // separador fino entre o nome e o caminho
+                                    let (sep, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
+                                    ui.painter().rect_filled(sep, 0.0, p.borda);
                                     let r = ui
                                         .add(
                                             egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
                                                 .wrap_mode(TextWrapMode::Truncate)
                                                 .sense(Sense::click()),
                                         )
-                                        .on_hover_text(format!("{completo}\nClique para copiar o caminho"));
-                                    if r.clicked() {
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(completo);
+                                    // botão de copiar o caminho completo; vira um "ok" por um instante
+                                    let id_copia = egui::Id::new("caminho_copiado");
+                                    let agora = ctx.input(|i| i.time);
+                                    let copiado = ctx.data(|d| d.get_temp::<f64>(id_copia)).is_some_and(|t| agora - t < 1.5);
+                                    let icone = if copiado { Icone::Check } else { Icone::Copiar };
+                                    let dica = if copiado { "Caminho copiado" } else { "Copiar o caminho completo" };
+                                    let b = icones::botao(ui, icone, dica, true, copiado);
+                                    if copiado {
+                                        ctx.request_repaint_after(std::time::Duration::from_millis(1600));
+                                    }
+                                    if r.clicked() || b.clicked() {
                                         ctx.copy_text(completo.clone());
+                                        ctx.data_mut(|d| d.insert_temp(id_copia, agora));
                                     }
                                     for (texto, dica) in &etiquetas {
                                         let g = texto_cortado(ui, texto, FontId::proportional(11.0), p.fraco, 200.0);
@@ -1215,7 +1236,7 @@ impl App {
         let mut mover = None;
         let mut tema_novo = None;
         let mut abrir_atalhos = false;
-        let dica_abrir = format!("Abrir arquivos ({})", ctx.format_shortcut(&self.cfg.atalho(Acao::Abrir)));
+        let dica_abrir = format!("Abrir arquivos ({})", formatar_atalho(&ctx, &self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
             .show_separator_line(false)
@@ -1384,7 +1405,7 @@ impl App {
             (Acao::Configuracoes, "Configurações"),
         ]
         .into_iter()
-        .map(|(a, t)| (ctx.format_shortcut(&self.cfg.atalho(a)), t.to_owned()))
+        .map(|(a, t)| (formatar_atalho(&ctx, &self.cfg.atalho(a)), t.to_owned()))
         .chain([("Ctrl+Tab".to_owned(), "Abas por uso recente".to_owned())])
         .collect();
 
@@ -1433,7 +1454,7 @@ impl App {
                         });
                 }
                 Some(d) => {
-                    let nome_arquivo = d.titulo();
+                    let nome_arquivo = d.nome_arquivo();
                     let Documento {
                         analise,
                         cache,
@@ -1586,7 +1607,7 @@ impl App {
                             ui.label(RichText::new("Recentes").size(12.0).color(p.fraco));
                             ui.add_space(4.0);
                             for c in &recentes {
-                                let nome = c.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                let nome = c.file_name().map(|n| sem_extensao(&n.to_string_lossy())).unwrap_or_default();
                                 let r = ui
                                     .add(egui::Label::new(RichText::new(nome).color(p.destaque)).sense(Sense::click()))
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1977,15 +1998,15 @@ impl App {
         titulo(ui, "Editor externo");
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.cfg.editor).hint_text("code, notepad, gedit…").desired_width(220.0));
-            let atalho = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::AbrirNoEditor));
+            let atalho = formatar_atalho(ui.ctx(), &self.cfg.atalho(Acao::AbrirNoEditor));
             ui.label(RichText::new(format!("comando usado por \"Abrir no editor\" ({atalho})")).color(p.fraco).size(12.5));
         });
         titulo(ui, "Sessão");
         ui.checkbox(&mut self.cfg.restaurar_sessao, "Reabrir as abas da última vez ao iniciar");
-        let fechar_aba = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::FecharAba));
+        let fechar_aba = formatar_atalho(ui.ctx(), &self.cfg.atalho(Acao::FecharAba));
         ui.checkbox(&mut self.cfg.fechar_com_ultima_aba, format!("{fechar_aba} na última aba fecha o programa"));
         titulo(ui, "Modo foco");
-        let foco = ui.ctx().format_shortcut(&self.cfg.atalho(Acao::ModoFoco));
+        let foco = formatar_atalho(ui.ctx(), &self.cfg.atalho(Acao::ModoFoco));
         ui.checkbox(&mut self.cfg.foco_tela_cheia, format!("Usar tela cheia no modo foco ({foco})"));
         if !self.cfg.recentes.is_empty() && ui.button("Limpar arquivos recentes").clicked() {
             self.cfg.recentes.clear();
@@ -2009,7 +2030,7 @@ impl App {
             for a in Acao::TODAS {
                 ui.label(RichText::new(a.nome()).color(p.texto));
                 let gravando = self.gravando == Some(a);
-                let texto = if gravando { "Pressione as teclas…".to_owned() } else { ctx.format_shortcut(&self.cfg.atalho(a)) };
+                let texto = if gravando { "Pressione as teclas…".to_owned() } else { formatar_atalho(&ctx, &self.cfg.atalho(a)) };
                 let rotulo = if gravando {
                     RichText::new(texto).color(p.destaque)
                 } else {
@@ -2024,7 +2045,7 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     if self.cfg.atalhos.contains_key(&a) {
-                        let dica = format!("Voltar ao padrão ({})", ctx.format_shortcut(&a.padrao()));
+                        let dica = format!("Voltar ao padrão ({})", formatar_atalho(&ctx, &a.padrao()));
                         if icones::botao(ui, Icone::Recarregar, &dica, true, false).clicked() {
                             self.cfg.atalhos.remove(&a);
                         }
@@ -2245,6 +2266,35 @@ impl eframe::App for App {
 const ALTURA_TOPO: f32 = 46.0;
 
 /// As duas últimas pastas do caminho, para o topo: `leitor_md › exemplos`.
+/// Atalho para exibir: `Ctrl+,` e `Alt+←` em vez de `Ctrl+Comma` e `Alt+Left`.
+fn formatar_atalho(ctx: &egui::Context, a: &egui::KeyboardShortcut) -> String {
+    ctx.format_shortcut(a)
+        .split('+')
+        .map(|t| match t {
+            "Comma" => ",",
+            "Period" => ".",
+            "Minus" => "-",
+            "Equals" => "=",
+            "Left" => "←",
+            "Right" => "→",
+            "Up" => "↑",
+            "Down" => "↓",
+            outro => outro,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Tira a extensão `.md`/`.markdown` do nome (sem diferenciar maiúsculas).
+fn sem_extensao(nome: &str) -> String {
+    for ext in [".markdown", ".md"] {
+        if nome.len() > ext.len() && nome.to_lowercase().ends_with(ext) {
+            return nome[..nome.len() - ext.len()].to_owned();
+        }
+    }
+    nome.to_owned()
+}
+
 fn trilha(p: &Path) -> String {
     let pastas: Vec<String> = p
         .parent()

@@ -125,7 +125,9 @@ fn visuais(tema: Theme, p: &Paleta) -> egui::Visuals {
     w.noninteractive.corner_radius = r8;
 
     w.inactive.weak_bg_fill = p.hover;
-    w.inactive.bg_fill = p.hover;
+    // bg_fill é o trilho do slider: precisa se destacar do fundo da janela de configurações
+    w.inactive.bg_fill = misturar(p.hover, p.texto, 0.14);
+    v.slider_trailing_fill = true;
     w.inactive.bg_stroke = Stroke::NONE;
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.texto);
     w.inactive.corner_radius = r8;
@@ -282,7 +284,8 @@ pub fn carregar_fontes(ctx: &egui::Context) {
     let base_titulo = meia_sobra(metricas(semibold), ent_t) + metricas(semibold).subida;
     // Código inline (menor, `ESCALA_CODIGO` × texto): desce até a linha de base do texto em volta.
     let m_mono = metricas(mono);
-    let descer_mono = |base: f32| base / md::ESCALA_CODIGO - m_mono.subida;
+    // O 0,075 é empírico (#26): sem ele o código inline fica ~1 px acima do texto vizinho.
+    let descer_mono = |base: f32| base / md::ESCALA_CODIGO - m_mono.subida + 0.075;
     instalar("md-mono", mono, familia(md::FAMILIA_MONO), &reserva_mono, descer_mono(base_corpo));
     instalar("md-mono-titulo", mono, familia(md::FAMILIA_MONO_TITULO), &reserva_mono, descer_mono(base_titulo));
     // Blocos de código: linha de `ENTRELINHA_BLOCO × tamanho`, com o texto no meio.

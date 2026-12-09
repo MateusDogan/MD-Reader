@@ -87,6 +87,7 @@ ou instale [a partir do código](#compilar).
 - Recarrega sozinho quando o arquivo é salvo em outro editor; arrastar arquivos para a janela abre cada um numa aba.
 - Sessão: reabre as abas da última vez, cada uma na rolagem em que estava. Recentes no menu ☰ e na tela inicial.
 - Abrir no editor externo (`Ctrl+E`, editor configurável).
+- Nomes sem a extensão `.md` nas abas e no topo; ao lado do nome, o caminho com um botão para copiá-lo.
 
 **Visual e configurações**
 - Tons quentes, no estilo do app do Claude: barra lateral com as abas na altura toda (pode ser
@@ -249,7 +250,6 @@ O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), co
 | [#16](https://github.com/MateusDogan/MD-Reader/issues/16) | P4 | Árvore da pasta na barra lateral |
 | [#24](https://github.com/MateusDogan/MD-Reader/issues/24) | P4 | Renderizar HTML básico dentro do Markdown |
 | [#25](https://github.com/MateusDogan/MD-Reader/issues/25) | P4 | Texto dentro de imagens SVG |
-| [#26](https://github.com/MateusDogan/MD-Reader/issues/26) | P4 | Tabela: célula só com código ~1 px acima do texto vizinho |
 
 ## Licença
 

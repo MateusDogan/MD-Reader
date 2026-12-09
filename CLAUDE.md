@@ -200,27 +200,15 @@ Pendências: todas estão nas issues do GitHub (tabela "Pendências" no README).
 - #12 (P4): Debian de verdade, Wayland, job da CI em `debian:12` e pacote `.deb`.
 - Licença: MIT (arquivo `LICENSE`), escolhida pelo usuário em 2026-12-09. O repositório pode ficar público.
 
-## Retomar na próxima sessão (2026-12-09, limite de uso atingido)
+## Retomar na próxima sessão (atualizado em 2026-12-09)
 
-Feito e commitado (não verificado na CI ainda; 38 testes passam no Windows, Linux só compila):
-- #21 arquivos fora do UTF-8 (`src/codificacao.rs`, etiqueta no topo; `exemplos/windows-1252.md`).
-- #23 ícone no `.exe` (`build.rs` + `assets/leitor-md.ico`, regerar com `cargo test gerar_ico -- --ignored`)
-  e janela "Sobre" (F1, menu ☰ e engrenagem).
-- #19 Windows 11: cantos arredondados, sombra e Snap Layouts (`src/janela_windows.rs`, subclass da
-  janela respondendo `HTMAXBUTTON`). Verificado por mensagens (hit-test, maximizar/restaurar); falta ver
-  o menu do Snap Layouts com o mouse de verdade.
-- #20 busca com opções (Aa, palavra inteira, regex) e destaque em linhas com código/links/HTML.
-- #22 só desenha seções perto da tela (quadro de 39 ms para 3,6 ms num arquivo de 8 mil linhas).
-- Melhorias: alertas do GitHub (`> [!NOTE]`, também em português), `Ctrl+U` (ver Markdown), botão "#"
-  que copia o link do título, teclas de leitura (j/k, Espaço, PageUp/Down, g/G, Home/End),
-  passo `tecla:` no modo de teste.
+Feito depois do limite: README atualizado, issues #19–#23 fechadas, CI do e8a71c6 verde, #26 resolvida
+(`descer_mono` em `src/tema.rs` ganhou +0,075, medido por pixels: base do código = base do texto),
+botão de copiar caminho no topo (`Icone::Copiar`/`Check`), nomes sem `.md` (`sem_extensao`, `Documento::titulo`),
+trilho dos sliders visível e atalhos exibidos como `Ctrl+,` e `Alt+←` (`formatar_atalho`).
+Conferido pelo modo de teste: configurações (aparência e atalhos), menu ☰, Voltar, botão de copiar.
 
 Falta:
-1. **#26 continua aberta**: medido, o código inline fica ~1 px acima do texto (2 px com texto maior);
-   a altura-x da fonte mono a 90% é menor. Um ajuste de arredondamento não mudou nada e foi desfeito.
-2. **#18**: usar o modo de teste (`tecla:`, `clicar:`) para conferir configurações, gravação de atalhos,
-   menu ☰ e Voltar/Avançar; o resto (borda, tela cheia, janela vindo para a frente) só com mouse real.
-3. **README**: documentar os recursos novos acima (atalhos F1, Ctrl+U, j/k…, busca com opções, alertas,
-   Sobre, UTF-8) e atualizar a tabela de Pendências; o README ainda lista #19–#23 como abertas.
-4. Fechar no GitHub as issues #19–#23 (e #26 só se resolvida) e ver a CI do commit.
-5. Opcional: novas issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status, mais temas).
+1. **#18** (só com mouse/teclado reais): borda, tela cheia, janela vindo para a frente, menu do Snap Layouts.
+   Também: a lista de atalhos nas configurações mostra só 6 linhas (rolagem sem barra visível); gravar um atalho.
+2. Opcional: issues das melhorias restantes (Ctrl+P, busca na pasta, barra de status, mais temas).

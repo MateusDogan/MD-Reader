@@ -17,6 +17,8 @@ pub enum Icone {
     Buscar,
     Acima,
     Abaixo,
+    Copiar,
+    Check,
 }
 
 /// Botão quadrado só com ícone. Fundo aparece ao passar o mouse; `ativo` deixa marcado.
@@ -118,6 +120,15 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
         }
         Icone::Abaixo => {
             p.add(Shape::line(vec![em(0.15, 0.32), em(0.5, 0.68), em(0.85, 0.32)], s));
+        }
+        Icone::Copiar => {
+            // duas folhas sobrepostas: a de trás só mostra o canto
+            let frente = Rect::from_min_max(em(0.08, 0.3), em(0.7, 0.94));
+            p.add(Shape::line(vec![em(0.3, 0.3), em(0.3, 0.06), em(0.92, 0.06), em(0.92, 0.7), em(0.7, 0.7)], s));
+            p.rect_stroke(frente, 2.0, s, egui::StrokeKind::Middle);
+        }
+        Icone::Check => {
+            p.add(Shape::line(vec![em(0.12, 0.54), em(0.4, 0.8), em(0.9, 0.24)], s));
         }
         Icone::Documento => {
             let pts = vec![em(0.2, 0.05), em(0.62, 0.05), em(0.84, 0.28), em(0.84, 0.95), em(0.2, 0.95)];
