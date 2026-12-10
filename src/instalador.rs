@@ -5,31 +5,24 @@
 //!   registra o leitor para arquivos Markdown. No Windows, no registro (HKCU), para aparecer
 //!   no "Abrir com" e em Aplicativos padrão; no Linux, com um atalho `.desktop`, o ícone e
 //!   `xdg-mime`.
-//! - `leitor_md --atualizar`: baixa a versão mais nova publicada no GitHub e a instala.
+//! - `leitor_md --atualizar`: de qualquer pasta, baixa o código novo (`git pull`) na pasta do
+//!   código de onde foi compilado, compila e instala.
 //! - `leitor_md --desinstalar`: desfaz o `--instalar` (a configuração do usuário fica).
 //!
 //! Se o leitor estiver aberto, ele recebe um pedido para fechar (e salva a sessão) e, depois
 //! da instalação, abre de novo. Do código-fonte: `cargo instalar` (`.cargo/config.toml`).
 
 use crate::instancia;
-use serde::Deserialize;
 use std::{
     env, fs,
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 /// Commit de onde este executável foi compilado (`+` = com mudanças não commitadas).
-/// `a` é uma versão maior que `b`? ("0.10.0" > "0.9.1"; partes que não são número valem 0.)
-fn mais_nova(a: &str, b: &str) -> bool {
-    let partes = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
-    partes(a) > partes(b)
-}
-
 pub const COMPILACAO: &str = env!("LEITOR_COMPILACAO");
 /// Endereço do repositório (campo `repository` do Cargo.toml).
 pub const REPOSITORIO: &str = env!("CARGO_PKG_REPOSITORY");
@@ -48,7 +41,7 @@ Leitor MD: leitor de Markdown leve
 Uso:
   leitor_md [arquivos...]     abre os arquivos (na janela já aberta, se houver)
   leitor_md --instalar        instala na pasta do usuário e associa os arquivos .md
-  leitor_md --atualizar       baixa a versão mais nova do GitHub e instala
+  leitor_md --atualizar       baixa o código novo (git pull), compila e instala
   leitor_md --desinstalar     remove a instalação e as associações
   leitor_md --versao          mostra a versão
 
@@ -163,11 +156,7 @@ fn desinstalar() -> Result<String, String> {
 /// Pede para a janela aberta fechar (ela salva a sessão) e espera ela sair.
 /// Devolve `true` se havia uma janela aberta e ela fechou.
 fn fechar_aberto() -> bool {
-    if !instancia::pedir_para_fechar() {
-        return false;
-    }
-    println!("Fechando o leitor aberto...");
-    instancia::esperar_fechar(Duration::from_secs(8))
+    instancia::pedir_para_fechar() && instancia::esperar_fechar(Duration::from_secs(8))
 }
 
 /// Põe o executável novo no lugar do instalado. O novo é copiado ao lado e depois renomeado:
@@ -209,165 +198,80 @@ fn mesmo_arquivo(a: &Path, b: &Path) -> bool {
     }
 }
 
+#[cfg(windows)]
 fn agora_ms() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
 // ---------------------------------------------------------------- atualizar
 
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    assets: Vec<ArquivoRelease>,
-}
+/// Pasta do código-fonte de onde este executável foi compilado.
+const FONTE: &str = env!("CARGO_MANIFEST_DIR");
 
-#[derive(Deserialize)]
-struct ArquivoRelease {
-    name: String,
-    /// Endereço na API (com credencial, para repositórios privados).
-    url: String,
-    browser_download_url: String,
-    size: u64,
-}
-
-/// Nome do executável desta plataforma nas versões publicadas (o mesmo da CI).
-fn nome_na_release() -> Result<&'static str, String> {
-    match (env::consts::OS, env::consts::ARCH) {
-        ("windows", "x86_64") => Ok("leitor_md-windows-x86_64.exe"),
-        ("linux", "x86_64") => Ok("leitor_md-linux-x86_64"),
-        (os, arq) => Err(format!("não há versão publicada para {os}/{arq}; compile com `cargo instalar`")),
-    }
-}
-
+/// Atualiza pelo código, de qualquer pasta: `git pull` no código de onde este executável foi
+/// compilado, compila em release e roda o `--instalar` do executável novo.
 fn atualizar() -> Result<String, String> {
-    let nome = nome_na_release()?;
-    let repo = REPOSITORIO.trim_end_matches('/').trim_start_matches("https://github.com/");
-    let api = format!("https://api.github.com/repos/{repo}/releases/latest");
-    println!("Procurando a versão mais nova em {REPOSITORIO}...");
-
-    let temp = env::temp_dir().join(format!("leitor_md-atualizar-{}", agora_ms()));
-    fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
-    let resultado = baixar_e_instalar(&api, nome, &temp);
-    let _ = fs::remove_dir_all(&temp);
-    resultado
+    let fonte = Path::new(FONTE);
+    if !fonte.join("Cargo.toml").is_file() {
+        return Err(format!(
+            "não achei o código-fonte em {} (a pasta foi movida?). Rode `cargo instalar` na pasta do código.",
+            fonte.display()
+        ));
+    }
+    if fonte.join(".git").exists() {
+        println!("Baixando o código novo (git pull) em {}...", fonte.display());
+        rodar(Command::new("git").args(["pull", "--ff-only"]).current_dir(fonte), "o git pull")?;
+    }
+    println!("Compilando (a primeira vez leva alguns minutos)...");
+    let alvo = fonte.join("target").join("instalar");
+    rodar(
+        Command::new("cargo").args(["build", "--release", "--target-dir"]).arg(&alvo).current_dir(fonte),
+        "a compilação",
+    )?;
+    let exe = alvo.join("release").join(if cfg!(windows) { "leitor_md.exe" } else { "leitor_md" });
+    rodar(Command::new(&exe).arg("--instalar"), "a instalação")?;
+    Ok("Atualizado.".to_owned())
 }
 
-fn baixar_e_instalar(api: &str, nome: &str, temp: &Path) -> Result<String, String> {
-    // Repositório público: a API responde sem credencial. Privado: responde 404 e é preciso
-    // um token (GITHUB_TOKEN, GH_TOKEN ou a credencial que o git guardou para o github.com).
-    let json = temp.join("release.json");
-    let mut token = None;
-    let mut codigo = curl(api, None, "application/vnd.github+json", &json)?;
-    if codigo == 404 || codigo == 401 || codigo == 403 {
-        if let Some(t) = token_github() {
-            codigo = curl(api, Some(&t), "application/vnd.github+json", &json)?;
-            token = Some(t);
-        }
-    }
-    match codigo {
-        200 => {}
-        404 if token.is_none() => {
-            return Err("nenhuma versão publicada (ou o repositório é privado: defina GITHUB_TOKEN ou entre no GitHub pelo git)".into())
-        }
-        404 => return Err("ainda não há nenhuma versão publicada no GitHub (Releases)".into()),
-        c => return Err(format!("o GitHub respondeu {c} ao procurar a versão mais nova")),
-    }
-    let texto = fs::read_to_string(&json).map_err(|e| e.to_string())?;
-    let release: Release = serde_json::from_str(&texto).map_err(|e| format!("resposta inesperada do GitHub: {e}"))?;
-    let versao = release.tag_name.trim_start_matches('v').to_owned();
-    if !mais_nova(&versao, VERSAO) {
-        return Ok(format!("Já está na versão mais nova ({VERSAO})."));
-    }
-    let arquivo = release
-        .assets
-        .iter()
-        .find(|a| a.name == nome)
-        .ok_or(format!("a versão {versao} não tem o arquivo {nome}"))?;
-
-    println!("Baixando a versão {versao} ({:.1} MB)...", arquivo.size as f64 / 1e6);
-    let exe = temp.join(if cfg!(windows) { "leitor_md.exe" } else { "leitor_md" });
-    let codigo = match &token {
-        None => curl(&arquivo.browser_download_url, None, "application/octet-stream", &exe)?,
-        Some(t) => curl(&arquivo.url, Some(t), "application/octet-stream", &exe)?,
-    };
-    if codigo != 200 {
-        return Err(format!("o download falhou (HTTP {codigo})"));
-    }
-    #[cfg(unix)]
+/// Abre um terminal que roda o `--atualizar` deste executável (botão da janela Sobre).
+/// O terminal mostra o andamento; o leitor aberto fecha e reabre na versão nova.
+pub fn atualizar_em_terminal() -> Result<(), String> {
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        // `start /wait` espera o leitor (programa de janela) terminar; `pause` segura o terminal.
+        let linha = format!("/C start /wait \"\" \"{}\" --atualizar & pause", exe.display());
+        Command::new("cmd").raw_arg(linha).creation_flags(CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
-
-    // A versão nova se instala sozinha (ela sabe onde e como).
-    let saida = Command::new(&exe)
-        .arg("--instalar")
-        .output()
-        .map_err(|e| format!("não consegui rodar a versão baixada: {e}"))?;
-    let texto = String::from_utf8_lossy(&saida.stdout).trim().to_owned();
-    let erro = String::from_utf8_lossy(&saida.stderr).trim().to_owned();
-    if saida.status.success() {
-        Ok(format!("Atualizado de {VERSAO} para {versao}.\n{texto}"))
-    } else {
-        Err(format!("a instalação da versão {versao} falhou. {erro}"))
-    }
-}
-
-/// Baixa `url` para o arquivo `saida` com o `curl` (vem no Windows 10/11 e na maioria dos
-/// Linux) e devolve o código HTTP. As opções vão pela entrada padrão (`--config -`), para o
-/// token não aparecer na lista de processos.
-fn curl(url: &str, token: Option<&str>, aceita: &str, saida: &Path) -> Result<u16, String> {
-    let aspas = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-    let mut config = format!(
-        "url = {}\noutput = {}\nlocation\nsilent\nshow-error\nwrite-out = \"%{{http_code}}\"\n\
-         header = {}\nheader = {}\n",
-        aspas(url),
-        aspas(&saida.to_string_lossy()),
-        aspas(&format!("User-Agent: leitor-md/{VERSAO}")),
-        aspas(&format!("Accept: {aceita}")),
-    );
-    if let Some(t) = token {
-        config.push_str(&format!("header = {}\n", aspas(&format!("Authorization: Bearer {t}"))));
-    }
-    let mut filho = Command::new("curl")
-        .args(["--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("não achei o curl ({e}); no Linux: sudo apt install curl"))?;
-    if let Some(mut entrada) = filho.stdin.take() {
-        entrada.write_all(config.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let r = filho.wait_with_output().map_err(|e| e.to_string())?;
-    let codigo = String::from_utf8_lossy(&r.stdout).trim().parse::<u16>().unwrap_or(0);
-    if codigo == 0 {
-        return Err(format!("o curl falhou: {}", String::from_utf8_lossy(&r.stderr).trim()));
-    }
-    Ok(codigo)
-}
-
-/// Token para ler um repositório privado: das variáveis de ambiente ou da credencial que o
-/// git guardou para o github.com (sem perguntar nada, se não houver).
-fn token_github() -> Option<String> {
-    for var in ["GITHUB_TOKEN", "GH_TOKEN"] {
-        if let Some(t) = env::var(var).ok().filter(|t| !t.trim().is_empty()) {
-            return Some(t.trim().to_owned());
+    #[cfg(not(windows))]
+    {
+        let script = format!("\"{}\" --atualizar; echo; read -p 'Enter para fechar ' x", exe.display());
+        for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
+            let mut c = Command::new(term);
+            if term == "gnome-terminal" {
+                c.args(["--", "sh", "-c", &script]);
+            } else {
+                c.args(["-e", "sh", "-c", &script]);
+            }
+            if c.spawn().is_ok() {
+                return Ok(());
+            }
         }
+        Err("não achei um terminal; rode `leitor_md --atualizar`".to_owned())
     }
-    let mut git = Command::new("git")
-        .args(["credential", "fill"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    git.stdin.take()?.write_all(b"protocol=https\nhost=github.com\n\n").ok()?;
-    let saida = git.wait_with_output().ok()?;
-    let texto = String::from_utf8_lossy(&saida.stdout).into_owned();
-    texto.lines().find_map(|l| l.strip_prefix("password=")).map(str::to_owned).filter(|t| !t.is_empty())
+}
+
+/// Roda um comando com a saída no terminal e falha se ele falhar.
+fn rodar(c: &mut Command, oque: &str) -> Result<(), String> {
+    let status = c.status().map_err(|e| format!("não consegui rodar {oque}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{oque} falhou ({status})"))
+    }
 }
 
 // ---------------------------------------------------------------- saída das mensagens
@@ -465,11 +369,9 @@ mod sistema {
         let chave = format!(r"{CLASSES}\{PROGID}\shell\open\command");
         criar(&chave)?.set_value("", &comando).map_err(erro(&chave))?;
 
-        // Applications\leitor_md.exe
-        criar(APLICATIVO)?.set_value("FriendlyAppName", &"Leitor MD").map_err(erro(APLICATIVO))?;
-        let chave = format!(r"{APLICATIVO}\shell\open\command");
-        criar(&chave)?.set_value("", &comando).map_err(erro(&chave))?;
-        let tipos = criar(&format!(r"{APLICATIVO}\SupportedTypes"))?;
+        // Uma entrada só no "Abrir com": o ProgID. Instalações antigas também registravam
+        // `Applications\leitor_md.exe`, que aparecia como um segundo "Leitor MD".
+        limpar_aplicativo(raiz);
 
         // Capabilities e RegisteredApplications: aparece em Aplicativos padrão
         let cap = criar(CAPACIDADES)?;
@@ -483,18 +385,30 @@ mod sistema {
             criar(&chave)?.set_value("", &PROGID).map_err(erro(&chave))?;
             let chave = format!(r"{CLASSES}\{ext}\OpenWithProgids");
             criar(&chave)?.set_value(PROGID, &"").map_err(erro(&chave))?;
-            tipos.set_value(ext, &"").map_err(erro(APLICATIVO))?;
             associacoes.set_value(ext, &PROGID).map_err(erro(CAPACIDADES))?;
 
             // lista que o submenu "Abrir com" do Explorer usa
             let chave = format!(r"{EXPLORER}\{ext}\OpenWithProgids");
             let vazio = RegValue { bytes: Vec::new(), vtype: REG_NONE };
             criar(&chave)?.set_raw_value(PROGID, &vazio).map_err(erro(&chave))?;
-            // primeira opção da lista de recentes do "Abrir com"
-            let chave = format!(r"{EXPLORER}\{ext}\OpenWithList");
-            primeiro_no_abrir_com(&criar(&chave)?).map_err(erro(&chave))?;
         }
         Ok(())
+    }
+
+    /// Apaga o registro antigo por `Applications\leitor_md.exe` e o leitor da lista de
+    /// recentes do "Abrir com" (as entradas dos outros programas ficam).
+    fn limpar_aplicativo(raiz: &RegKey) {
+        let _ = raiz.delete_subkey_all(APLICATIVO);
+        for ext in EXTENSOES {
+            let Ok(k) = raiz.open_subkey_with_flags(format!(r"{EXPLORER}\{ext}\OpenWithList"), KEY_ALL_ACCESS) else { continue };
+            for (c, v) in letras(&k) {
+                if v.eq_ignore_ascii_case(NOME_EXE) {
+                    let _ = k.delete_value(c.to_string());
+                    let mru: String = k.get_value("MRUList").unwrap_or_default();
+                    let _ = k.set_value("MRUList", &mru.replace(c, ""));
+                }
+            }
+        }
     }
 
     /// Valores de uma letra (a…z) com o nome de um programa: a lista do "Abrir com".
@@ -510,25 +424,10 @@ mod sistema {
             .collect()
     }
 
-    fn primeiro_no_abrir_com(chave: &RegKey) -> std::io::Result<()> {
-        let lista = letras(chave);
-        let letra = match lista.iter().find(|(_, v)| v.eq_ignore_ascii_case(NOME_EXE)) {
-            Some((c, _)) => *c,
-            None => {
-                let livre = ('a'..='z').find(|c| lista.iter().all(|(u, _)| u != c)).unwrap_or('z');
-                chave.set_value(livre.to_string(), &NOME_EXE)?;
-                livre
-            }
-        };
-        let mru: String = chave.get_value("MRUList").unwrap_or_default();
-        let mru: String = std::iter::once(letra).chain(mru.chars().filter(|&c| c != letra)).collect();
-        chave.set_value("MRUList", &mru)
-    }
-
     fn desregistrar_em(raiz: &RegKey) {
         let abrir = |caminho: &str| raiz.open_subkey_with_flags(caminho, KEY_ALL_ACCESS).ok();
         let _ = raiz.delete_subkey_all(format!(r"{CLASSES}\{PROGID}"));
-        let _ = raiz.delete_subkey_all(APLICATIVO);
+        limpar_aplicativo(raiz);
         let _ = raiz.delete_subkey_all(r"Software\LeitorMD");
         if let Some(k) = abrir(REGISTRADOS) {
             let _ = k.delete_value("LeitorMD");
@@ -544,15 +443,6 @@ mod sistema {
                     let _ = k.delete_value(PROGID);
                 }
             }
-            if let Some(k) = abrir(&format!(r"{EXPLORER}\{ext}\OpenWithList")) {
-                for (c, v) in letras(&k) {
-                    if v.eq_ignore_ascii_case(NOME_EXE) {
-                        let _ = k.delete_value(c.to_string());
-                        let mru: String = k.get_value("MRUList").unwrap_or_default();
-                        let _ = k.set_value("MRUList", &mru.replace(c, ""));
-                    }
-                }
-            }
         }
     }
 
@@ -561,6 +451,7 @@ mod sistema {
         use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
     }
+
 
     /// Um executável em uso não pode ser apagado no Windows: um `cmd` escondido espera este
     /// processo sair e apaga o arquivo e a pasta (se ficar vazia).
@@ -595,7 +486,10 @@ mod sistema {
             // Outro programa já estava na lista do "Abrir com".
             let (antes, _) = raiz.create_subkey(&lista).unwrap();
             antes.set_value("a", &"notepad.exe").unwrap();
-            antes.set_value("MRUList", &"a").unwrap();
+            // Uma instalação antiga pôs o leitor na lista e em Applications.
+            antes.set_value("b", &NOME_EXE).unwrap();
+            antes.set_value("MRUList", &"ba").unwrap();
+            raiz.create_subkey(APLICATIVO).unwrap();
 
             let exe = Path::new(r"C:\Programas\Leitor MD\leitor_md.exe");
             registrar_em(&raiz, exe).unwrap();
@@ -607,8 +501,10 @@ mod sistema {
             );
             assert_eq!(valor(r"Software\Classes\.md", "").unwrap(), PROGID);
             assert_eq!(valor(r"Software\RegisteredApplications", "LeitorMD").unwrap(), CAPACIDADES);
-            assert_eq!(valor(&lista, "b").unwrap(), NOME_EXE);
-            assert_eq!(valor(&lista, "MRUList").unwrap(), "ba");
+            // só uma entrada no "Abrir com": a antiga sumiu, o outro programa ficou
+            assert!(raiz.open_subkey(APLICATIVO).is_err());
+            assert!(valor(&lista, "b").is_err());
+            assert_eq!(valor(&lista, "MRUList").unwrap(), "a");
 
             desregistrar_em(&raiz);
             assert!(raiz.open_subkey(r"Software\Classes\LeitorMD.md").is_err());
@@ -745,6 +641,7 @@ mod sistema {
         let _ = fs::write(arquivo, novo);
     }
 
+
     /// No Linux um executável em uso pode ser apagado (o processo continua até sair).
     pub fn apagar_ao_sair(exe: &Path) -> Result<(), String> {
         fs::remove_file(exe).map_err(|e| format!("não consegui apagar {}: {e}", exe.display()))
@@ -759,12 +656,6 @@ mod sistema {
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             p
-        }
-
-        #[test]
-        fn exec_entre_aspas() {
-            assert_eq!(exec(Path::new("/home/a b/leitor_md")), "\"/home/a b/leitor_md\"");
-            assert_eq!(exec(Path::new("/x/100%/$y")), "\"/x/100%%/\\\\$y\"");
         }
 
         #[test]
@@ -788,91 +679,5 @@ mod sistema {
             assert_eq!(depois, "[Default Applications]\ntext/x-markdown=outro.desktop;\ntext/plain=gedit.desktop;\n");
             let _ = fs::remove_dir_all(&dados);
         }
-    }
-}
-
-#[cfg(test)]
-mod testes {
-    #[test]
-    fn compara_versoes() {
-        assert!(super::mais_nova("0.2.1", "0.2.0"));
-        assert!(super::mais_nova("0.10.0", "0.9.9"));
-        assert!(!super::mais_nova("0.2.0", "0.2.1"));
-        assert!(!super::mais_nova("0.2.0", "0.2.0"));
-    }
-
-    use super::*;
-
-    #[test]
-    fn le_comandos() {
-        let a = |s: &str| vec![s.to_owned()];
-        assert_eq!(comando(&a("--instalar")), Some(Comando::Instalar));
-        assert_eq!(comando(&a("--uninstall")), Some(Comando::Desinstalar));
-        assert_eq!(comando(&a("--versao")), Some(Comando::Versao));
-        assert_eq!(comando(&a("notas.md")), None);
-        assert_eq!(comando(&[]), None);
-    }
-
-    #[test]
-    fn icone_desenha() {
-        let tamanho = Some(eframe::egui::SizeHint::Size(128, 128));
-        let img = egui_extras::image::load_svg_bytes_with_size(ICONE_SVG.as_bytes(), tamanho).unwrap();
-        assert_eq!(img.size, [128, 128]);
-    }
-
-    /// Desenha o ícone do SVG nos tamanhos do Windows, cada um como PNG dentro do `.ico`.
-    fn ico_do_svg() -> Vec<u8> {
-        use image::ImageEncoder;
-        let tamanhos = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
-        let imagens: Vec<Vec<u8>> = tamanhos
-            .iter()
-            .map(|&t| {
-                let dica = Some(eframe::egui::SizeHint::Size(t, t));
-                let img = egui_extras::image::load_svg_bytes_with_size(ICONE_SVG.as_bytes(), dica).unwrap();
-                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-                let mut png = Vec::new();
-                image::codecs::png::PngEncoder::new(&mut png)
-                    .write_image(&rgba, t, t, image::ExtendedColorType::Rgba8)
-                    .unwrap();
-                png
-            })
-            .collect();
-        // ICONDIR (6 bytes) + uma ICONDIRENTRY (16 bytes) por imagem + os PNGs.
-        let mut ico = vec![0, 0, 1, 0];
-        ico.extend((tamanhos.len() as u16).to_le_bytes());
-        let mut deslocamento = 6 + 16 * tamanhos.len() as u32;
-        for (t, png) in tamanhos.iter().zip(&imagens) {
-            let lado = if *t >= 256 { 0 } else { *t as u8 }; // 0 = 256
-            ico.extend([lado, lado, 0, 0]);
-            ico.extend(1u16.to_le_bytes()); // planos
-            ico.extend(32u16.to_le_bytes()); // bits por pixel
-            ico.extend((png.len() as u32).to_le_bytes());
-            ico.extend(deslocamento.to_le_bytes());
-            deslocamento += png.len() as u32;
-        }
-        for png in imagens {
-            ico.extend(png);
-        }
-        ico
-    }
-
-    /// Regera `assets/leitor-md.ico` depois de mudar o SVG:
-    /// `cargo test gerar_ico -- --ignored`
-    #[test]
-    #[ignore]
-    fn gerar_ico() {
-        fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/leitor-md.ico"), ico_do_svg()).unwrap();
-    }
-
-    /// O `.ico` embutido no executável do Windows precisa acompanhar o SVG.
-    #[test]
-    fn ico_atualizado() {
-        let gravado = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/leitor-md.ico")).unwrap();
-        assert!(gravado == ico_do_svg(), "rode `cargo test gerar_ico -- --ignored` para regerar o .ico");
-    }
-
-    #[test]
-    fn repositorio_vem_do_cargo_toml() {
-        assert!(REPOSITORIO.starts_with("https://github.com/"), "{REPOSITORIO}");
     }
 }

@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "leitor_md"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -1944,7 +1944,6 @@ dependencies = [
  "regex",
  "rfd",
  "serde",
- "serde_json",
  "windows-sys 0.59.0",
  "winreg",
  "winresource",

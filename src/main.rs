@@ -1,9 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod arquivos;
 mod atalhos;
 mod documento;
-mod ui_arquivos;
 mod ui_barras;
 mod ui_config;
 mod ui_conteudo;
@@ -17,6 +15,7 @@ mod instancia;
 mod janela_windows;
 mod markdown;
 mod recentes;
+mod rodinha;
 mod sintaxe;
 mod tema;
 
@@ -24,7 +23,7 @@ use config::{Acao, Config, Tema, CORES, TEXTO_PADRAO};
 use markdown::{Analise, Ocorrencia};
 use serde::{Deserialize, Serialize};
 use eframe::egui::{
-    self, text::LayoutJob, vec2, Align, Align2, Color32, FontId, Galley, Key, KeyboardShortcut, Layout,
+    self, text::LayoutJob, vec2, Align, Align2, Color32, CornerRadius, FontId, Galley, Key, KeyboardShortcut, Layout,
     Margin, Modifiers, PopupCloseBehavior, RichText, Sense, Stroke, TextWrapMode, Ui,
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -45,7 +44,6 @@ use std::{
 };
 use tema::Paleta;
 use atalhos::*;
-use ui_arquivos::*;
 use documento::*;
 use ui_barras::*;
 use ui_config::*;
@@ -70,6 +68,8 @@ struct App {
     ciclo: Option<Ciclo>,
     /// Ctrl+Tab recebidos neste quadro (true = com Shift), tirados da entrada do egui.
     ctrl_tab_pendentes: Vec<bool>,
+    /// Rolagem pela rodinha do mouse (veja `rodinha.rs`).
+    roda: rodinha::Rodinha,
     /// Abas visitadas, para Voltar/Avançar.
     historico: Historico,
     cfg: Config,
@@ -78,10 +78,6 @@ struct App {
     config_aberta: bool,
     /// Janela "Sobre" (versão, repositório, licença).
     sobre_aberto: bool,
-    /// Janela do Ctrl+P (abrir arquivo por nome).
-    nome_busca: Option<BuscaNome>,
-    /// Árvore de pastas da barra lateral.
-    arvore: Arvore,
     aba_config: AbaConfig,
     /// Ação cujo atalho está sendo gravado na tela de configurações.
     gravando: Option<Acao>,
@@ -376,7 +372,8 @@ impl eframe::App for App {
     /// Roda antes do egui processar a entrada. O Tab, para o egui, move o foco entre
     /// botões e abas; com o Ctrl segurado isso aconteceria junto com o ciclo das abas.
     /// Então os eventos de Ctrl+Tab saem daqui e só o nosso ciclo os recebe.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.rodinha(ctx, raw);
         raw.events.retain(|e| match e {
             egui::Event::Key { key, physical_key, pressed, modifiers, .. }
                 if modifiers.command && (*key == Key::Tab || *physical_key == Some(Key::Tab)) =>
@@ -460,12 +457,14 @@ impl eframe::App for App {
         }
 
         let p = Paleta::atual(ctx, &self.cfg);
-        // a sidebar vem antes do topo para ocupar a altura toda da janela
+        // a faixa vem primeiro (largura toda); depois a barra lateral e o cartão do documento
         if self.foco {
             #[cfg(windows)]
             janela_windows::definir_botao_maximizar(ctx, None);
             self.barra_foco(ctx, &p);
         } else {
+            fundo_da_janela(ctx, &p);
+            self.faixa(ctx, &p);
             if self.cfg.sidebar_aberta {
                 self.sidebar(ctx, &p);
             }
@@ -476,6 +475,9 @@ impl eframe::App for App {
         }
         self.atualizar_busca();
         self.conteudo(ctx, &p);
+        if !self.foco {
+            borda_do_cartao(ctx, &p);
+        }
         let pendentes: Vec<PathBuf> = self.abrir_pendentes.borrow_mut().drain(..).collect();
         for c in pendentes {
             self.abrir(c, ctx);
@@ -483,10 +485,53 @@ impl eframe::App for App {
         self.painel_ciclo(ctx, &p);
         self.janela_config(ctx, &p);
         self.janela_sobre(ctx, &p);
-        self.janela_busca_nome(ctx, &p);
+        if let Some(e) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("erro_atualizar"))) {
+            let agora = ctx.input(|i| i.time);
+            self.aviso = Some((format!("Não consegui atualizar: {e}"), agora));
+        }
         self.mostrar_aviso(ctx, &p);
         borda_da_janela(ctx, &p);
         bordas_redimensionar(ctx);
+    }
+}
+
+impl App {
+    /// Rolagem pela rodinha do mouse, no lugar da suavização do egui (o porquê está em `rodinha.rs`).
+    /// Os pedaços saem como eventos em pixels menores que 8 px, que o egui aplica sem suavizar.
+    /// Touchpads (eventos em pixels) e Ctrl+rodinha (zoom) seguem direto para o egui.
+    fn rodinha(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let linha = ctx.options(|o| o.line_scroll_speed);
+        let pagina = raw.screen_rect.map_or(600.0, |r| r.height());
+        let mut modificadores = Modifiers::NONE;
+        let mut chegou = egui::Vec2::ZERO;
+        raw.events.retain(|e| match e {
+            egui::Event::MouseWheel { unit, delta, modifiers } if !modifiers.command && !modifiers.ctrl => {
+                let d = match unit {
+                    egui::MouseWheelUnit::Point => return true,
+                    egui::MouseWheelUnit::Line => *delta * linha,
+                    egui::MouseWheelUnit::Page => *delta * pagina,
+                };
+                chegou += d;
+                modificadores = *modifiers;
+                false
+            }
+            _ => true,
+        });
+        if chegou == egui::Vec2::ZERO && !self.roda.rolando() {
+            return;
+        }
+        static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let t = INICIO.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+        let agora = self.roda.passo(t, chegou);
+        let pedacos = (agora.length() / 7.5).ceil().max(1.0);
+        for _ in 0..pedacos as usize {
+            raw.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: agora / pedacos,
+                modifiers: modificadores,
+            });
+        }
+        ctx.request_repaint();
     }
 }
 

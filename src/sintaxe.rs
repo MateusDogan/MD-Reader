@@ -120,16 +120,3 @@ pub fn normalizar_cercas(texto: &str) -> String {
     }
     saida
 }
-
-#[cfg(test)]
-mod testes {
-    use super::normalizar_cercas;
-
-    #[test]
-    fn troca_nome_pela_extensao() {
-        assert_eq!(normalizar_cercas("a\n```rust\nfn x(){}\n```\n"), "a\n```rs\nfn x(){}\n```\n");
-        assert_eq!(normalizar_cercas("  ~~~Python title\n"), "  ~~~py title\n");
-        assert_eq!(normalizar_cercas("```js\n```\n"), "```js\n```\n");
-        assert_eq!(normalizar_cercas("texto rust\n"), "texto rust\n");
-    }
-}

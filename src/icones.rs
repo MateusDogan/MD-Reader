@@ -17,7 +17,7 @@ pub enum Icone {
     Buscar,
     Acima,
     Abaixo,
-    Direita,
+    Sumario,
     Copiar,
     Check,
 }
@@ -120,8 +120,12 @@ pub fn desenhar(p: &egui::Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Acima => {
             p.add(Shape::line(vec![em(0.15, 0.68), em(0.5, 0.32), em(0.85, 0.68)], s));
         }
-        Icone::Direita => {
-            p.add(Shape::line(vec![em(0.32, 0.15), em(0.68, 0.5), em(0.32, 0.85)], s));
+        Icone::Sumario => {
+            // títulos em níveis: um ponto e uma linha, as de baixo recuadas
+            for (y, x) in [(0.2, 0.05), (0.5, 0.3), (0.8, 0.3)] {
+                p.circle_filled(em(x + 0.03, y), s.width * 0.9, s.color);
+                p.line_segment([em(x + 0.2, y), em(0.95, y)], s);
+            }
         }
         Icone::Abaixo => {
             p.add(Shape::line(vec![em(0.15, 0.32), em(0.5, 0.68), em(0.85, 0.32)], s));

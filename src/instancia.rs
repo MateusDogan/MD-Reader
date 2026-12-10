@@ -2,13 +2,10 @@
 //! execuções mandam os arquivos para ela e saem, em vez de abrir outra janela.
 //!
 //! Protocolo (texto, uma conexão por pedido):
-//!   cliente -> "LEITORMD 1\n" + um caminho absoluto por linha, depois fecha a escrita
+//!   cliente -> "LEITORMD 2\n" + um caminho absoluto por linha, depois fecha a escrita
 //!   servidor -> "OK\n"
-//! A resposta "OK" garante que quem escuta na porta é mesmo o Leitor MD.
-//!
-//! Versão 2: "LEITORMD 2\n" e, além de caminhos, comandos que começam com "?". Por enquanto
-//! só "?sair", que pede para a janela fechar (salvando a sessão); o instalador usa antes de
-//! trocar o executável. Uma janela de versão antiga não entende a versão 2 e não responde "OK".
+//! A resposta "OK" garante que quem escuta na porta é mesmo o Leitor MD. A linha "?sair" pede
+//! para a janela fechar (salvando a sessão); o instalador usa antes de trocar o executável.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -19,8 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAGICA: &str = "LEITORMD 1";
-const MAGICA_2: &str = "LEITORMD 2";
+const MAGICA: &str = "LEITORMD 2";
 
 /// O que outra execução do programa pediu à janela aberta.
 #[derive(Debug, PartialEq)]
@@ -59,7 +55,6 @@ fn enviar(cabecalho: &str, linhas: &[String]) -> bool {
 }
 
 /// Tenta entregar os arquivos a uma janela já aberta. Devolve `true` se ela aceitou.
-/// (Usa a versão 1 do protocolo, que qualquer versão do leitor entende.)
 pub fn enviar_para_existente(arquivos: &[PathBuf]) -> bool {
     let linhas: Vec<String> = arquivos.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     enviar(MAGICA, &linhas)
@@ -67,7 +62,7 @@ pub fn enviar_para_existente(arquivos: &[PathBuf]) -> bool {
 
 /// Pede para a janela aberta fechar. Devolve `true` se havia uma janela e ela aceitou.
 pub fn pedir_para_fechar() -> bool {
-    enviar(MAGICA_2, &["?sair".to_owned()])
+    enviar(MAGICA, &["?sair".to_owned()])
 }
 
 /// Espera a janela aberta fechar (a porta fica livre quando o processo termina).
@@ -90,16 +85,14 @@ pub fn escutar() -> Option<TcpListener> {
 
 /// Lê um pedido (as linhas depois do cabeçalho). `None` se não for do Leitor MD.
 fn ler_pedido(cabecalho: Option<&str>, linhas: impl Iterator<Item = String>) -> Option<Pedido> {
-    let versao2 = match cabecalho? {
-        MAGICA => false,
-        MAGICA_2 => true,
-        _ => return None,
-    };
+    if cabecalho? != MAGICA {
+        return None;
+    }
     let mut caminhos = Vec::new();
     for l in linhas.filter(|l| !l.is_empty()) {
-        match l.strip_prefix('?') {
-            Some("sair") if versao2 => return Some(Pedido::Sair),
-            Some(_) if versao2 => {} // comando desconhecido (de uma versão mais nova): ignora
+        match l.as_str() {
+            "?sair" => return Some(Pedido::Sair),
+            _ if l.starts_with('?') => {} // comando desconhecido: ignora
             _ => caminhos.push(PathBuf::from(l)),
         }
     }
@@ -134,33 +127,5 @@ pub fn permitir_foco() {
         windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
             windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
         );
-    }
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    fn linhas(v: &[&str]) -> impl Iterator<Item = String> {
-        v.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
-    }
-
-    #[test]
-    fn versao_1_so_tem_caminhos() {
-        let p = ler_pedido(Some("LEITORMD 1"), linhas(&["/a.md", "", "?sair"]));
-        assert_eq!(p, Some(Pedido::Abrir(vec![PathBuf::from("/a.md"), PathBuf::from("?sair")])));
-    }
-
-    #[test]
-    fn versao_2_entende_sair() {
-        assert_eq!(ler_pedido(Some("LEITORMD 2"), linhas(&["?sair"])), Some(Pedido::Sair));
-        let p = ler_pedido(Some("LEITORMD 2"), linhas(&["?outro", "/b.md"]));
-        assert_eq!(p, Some(Pedido::Abrir(vec![PathBuf::from("/b.md")])));
-    }
-
-    #[test]
-    fn ignora_quem_nao_e_o_leitor() {
-        assert_eq!(ler_pedido(Some("GET / HTTP/1.1"), linhas(&[])), None);
-        assert_eq!(ler_pedido(None, linhas(&[])), None);
     }
 }

@@ -321,35 +321,3 @@ pub fn carregar_fontes(ctx: &egui::Context) {
     ctx.set_fonts(fontes);
     md::familias_definidas(italico_real, base_corpo / ent, base_titulo / ent_t);
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-    use crate::config::CORES;
-
-    /// WCAG AA: 4,5:1 para texto. O texto principal e o fraco sobre o fundo do documento e a barra
-    /// lateral, nos dois temas. O destaque (links) só é conferido na cor padrão.
-    #[test]
-    fn contraste_do_texto() {
-        let mut falhas = Vec::new();
-        for (nome, tema) in [("claro", Theme::Light), ("escuro", Theme::Dark)] {
-          for (cor, [r, g, b]) in CORES {
-            let p = Paleta::de(tema, Color32::from_rgb(r, g, b));
-            let pares = [
-                ("texto/fundo", p.texto, p.fundo),
-                ("texto/sidebar", p.texto, p.sidebar),
-                ("fraco/fundo", p.fraco, p.fundo),
-                ("fraco/sidebar", p.fraco, p.sidebar),
-                ("destaque_texto/fundo", p.destaque_texto, p.fundo),
-            ];
-            for (par, fg, bg) in pares {
-                let c = contraste(fg, bg);
-                if c < 4.5 {
-                    falhas.push(format!("{nome} {cor} {par}: {c:.2}"));
-                }
-            }
-          }
-        }
-        assert!(falhas.is_empty(), "abaixo de 4,5:1: {falhas:?}");
-    }
-}

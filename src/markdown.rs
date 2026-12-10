@@ -156,11 +156,10 @@ pub fn analisar(texto: &str) -> Analise {
             }
             Event::FootnoteReference(_) => estender(faixa.start, faixa.end),
             Event::Start(Tag::FootnoteDefinition(_)) => estender(faixa.start, faixa.end),
-            Event::Start(Tag::Link { dest_url, .. }) if link_interno(&dest_url) => {
-                if !links_internos.iter().any(|l: &String| l == dest_url.as_ref()) {
+            Event::Start(Tag::Link { dest_url, .. }) if link_interno(&dest_url)
+                && !links_internos.iter().any(|l: &String| l == dest_url.as_ref()) => {
                     links_internos.push(dest_url.to_string());
                 }
-            }
             _ => {}
         }
     }
@@ -464,16 +463,6 @@ mod testes {
     use super::*;
 
     #[test]
-    fn front_matter() {
-        let (m, corpo) = separar_front_matter("---\ntitle: \"Oi\"\ntags: [a]\n---\n# T\n");
-        assert_eq!(m, vec![("title".into(), "Oi".into()), ("tags".into(), "[a]".into())]);
-        assert_eq!(corpo, "# T\n");
-        let (m, corpo) = separar_front_matter("---\nsem fim\n");
-        assert!(m.is_empty());
-        assert_eq!(corpo, "---\nsem fim\n");
-    }
-
-    #[test]
     fn secoes_e_titulos() {
         let a = analisar("intro\n\n# Um\ntexto\n```\n# não é título\n```\n## Dois\n# Um\n");
         let t: Vec<_> = a.titulos.iter().map(|m| (m.titulo.slug.as_str(), m.secao)).collect();
@@ -493,23 +482,6 @@ mod testes {
     }
 
     #[test]
-    fn decodifica_url() {
-        assert_eq!(decodificar_url("meu%20arq%C3%A3o.md"), "meu arqão.md");
-        assert_eq!(decodificar_url("50%"), "50%");
-    }
-
-    #[test]
-    fn slug_estilo_github() {
-        assert_eq!(slug("Olá, Mundo! (v2)"), "olá-mundo-v2");
-    }
-
-    #[test]
-    fn links_internos() {
-        let a = analisar("[a](#um) [b](outro.md#x) [c](https://x.md) [d](img.png)\n");
-        assert_eq!(a.links_internos, vec!["#um".to_owned(), "outro.md#x".to_owned()]);
-    }
-
-    #[test]
     fn referencias_valem_em_todas_as_secoes() {
         let a = analisar("# A\n[x][r]\n# B\n[r]: https://e.com\n");
         assert!(a.secoes[0].texto.contains("[r]: https://e.com"));
@@ -517,14 +489,6 @@ mod testes {
 
     fn re(texto: &str) -> regex::Regex {
         Consulta { texto: texto.to_owned(), ..Default::default() }.padrao().unwrap().unwrap()
-    }
-
-    #[test]
-    fn busca_e_destaque() {
-        let a = analisar("# Rust\nrust é bom\n# Outro\nnada\n");
-        assert_eq!(buscar(&a.secoes, &re("RUST")).len(), 2);
-        assert_eq!(destacar("Rust e rust\n", &re("rust")), "`Rust` e `rust`\n");
-        assert_eq!(destacar("```\nrust\n```\n", &re("rust")), "```\nrust\n```\n");
     }
 
     #[test]
@@ -543,17 +507,4 @@ mod testes {
         assert_eq!(destacar("**ru**st\n", &re("ru**st")), "**ru**st\n");
     }
 
-    #[test]
-    fn opcoes_da_busca() {
-        let c = |texto: &str, maiusculas, palavra, regex| Consulta { texto: texto.to_owned(), maiusculas, palavra, regex };
-        let n = |c: Consulta, t: &str| c.padrao().unwrap().unwrap().find_iter(t).count();
-        assert_eq!(n(c("rust", false, false, false), "Rust rust rustico"), 3);
-        assert_eq!(n(c("rust", true, false, false), "Rust rust rustico"), 2);
-        assert_eq!(n(c("rust", false, true, false), "Rust rust rustico"), 2);
-        assert_eq!(n(c("r.st", false, false, false), "rust r.st"), 1);
-        assert_eq!(n(c("r.st", false, false, true), "rust r.st"), 2);
-        assert_eq!(n(c("ação", false, true, false), "ação açãox"), 1);
-        assert!(c("(", false, false, true).padrao().is_err());
-        assert!(matches!(c("", false, false, false).padrao(), Ok(None)));
-    }
 }

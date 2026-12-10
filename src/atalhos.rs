@@ -46,8 +46,6 @@ impl App {
             Acao::AbaProxima | Acao::AbaAnterior => {}
             Acao::Configuracoes => self.config_aberta = !self.config_aberta,
             Acao::Sobre => self.sobre_aberto = !self.sobre_aberto,
-            Acao::AbrirPorNome => self.nome_busca = Some(BuscaNome::nova()),
-            Acao::AlternarArvore => self.cfg.arvore_aberta = !self.cfg.arvore_aberta,
             Acao::VerFonte => {
                 if let Some(d) = self.docs.get_mut(self.ativa) {
                     d.fonte = !d.fonte;
@@ -80,7 +78,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.foco));
         }
         if self.foco {
-            let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::ModoFoco));
+            let atalho = formatar_atalho(ctx, &self.cfg.atalho(Acao::ModoFoco));
             self.aviso = Some((format!("Modo foco: {atalho} ou Esc para sair"), ctx.input(|i| i.time)));
         }
     }
@@ -125,7 +123,6 @@ impl App {
             && self.busca.is_none()
             && !self.config_aberta
             && !self.sobre_aberto
-            && self.nome_busca.is_none()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.alternar_foco(ctx);
@@ -177,7 +174,6 @@ impl App {
             || self.ciclo.is_some()
             || self.config_aberta
             || self.sobre_aberto
-            || self.nome_busca.is_some()
             || ctx.wants_keyboard_input()
         {
             return;

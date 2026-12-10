@@ -62,14 +62,20 @@ impl App {
             (Acao::Configuracoes, "Configurações"),
         ]
         .into_iter()
-        .map(|(a, t)| (formatar_atalho(&ctx, &self.cfg.atalho(a)), t.to_owned()))
+        .map(|(a, t)| (formatar_atalho(ctx, &self.cfg.atalho(a)), t.to_owned()))
         .chain([("Ctrl+Tab".to_owned(), "Abas por uso recente".to_owned())])
         .collect();
 
         let padrao = self.busca.as_ref().and_then(Busca::regex);
         let secao_atual = padrao.as_ref().and_then(|_| self.ocorrencias.get(self.busca.as_ref()?.atual)).map(|o| o.secao);
         let mut links: Vec<String> = Vec::new();
-        let recentes: Vec<PathBuf> = self.cfg.recentes.iter().map(PathBuf::from).filter(|p| p.is_file()).take(6).collect();
+        // Só na tela inicial: conferir se cada arquivo existe a cada quadro custava tempo
+        // (um disco de rede demora para responder) e fazia a rolagem perder quadros.
+        let recentes: Vec<PathBuf> = if self.docs.is_empty() {
+            self.cfg.recentes.iter().map(PathBuf::from).filter(|p| p.is_file()).take(6).collect()
+        } else {
+            Vec::new()
+        };
         let mut abrir_recente = None;
         let mut area = egui::Rect::NOTHING;
         let tamanho_texto = self.cfg.tamanho_texto;
@@ -77,8 +83,32 @@ impl App {
         // Link de um título copiado pelo "#" ao lado dele.
         let mut copiar_link: Option<String> = None;
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.fundo)).show(ctx, |ui| {
+        let cartao = !self.foco;
+        let com_sumario = self.cfg.sumario_aberto && !self.docs.is_empty();
+        let m = MARGEM_CARTAO as i8;
+        let quadro = if cartao {
+            let canto_direito = if com_sumario { 0 } else { RAIO_CARTAO };
+            egui::Frame::new()
+                .fill(p.fundo)
+                .corner_radius(CornerRadius { nw: 0, ne: 0, sw: RAIO_CARTAO, se: canto_direito })
+                .outer_margin(Margin {
+                    left: if self.cfg.sidebar_aberta { 0 } else { m },
+                    right: if com_sumario { 0 } else { m },
+                    top: 0,
+                    bottom: m,
+                })
+        } else {
+            egui::Frame::new().fill(p.fundo)
+        };
+        egui::CentralPanel::default().frame(quadro).show(ctx, |ui| {
             area = ui.max_rect();
+            if cartao {
+                somar_cartao(ui.ctx(), area);
+            }
+            // A rolagem desenha até 3 px além da sua área (`clip_rect_margin`); no cartão isso
+            // mostraria pedaços de letras na margem escura em volta dele.
+            ui.style_mut().visuals.clip_rect_margin = 0.0;
+            ui.set_clip_rect(ui.clip_rect().intersect(area));
             match self.docs.get_mut(self.ativa) {
                 // Ctrl+U: o Markdown cru, selecionável, na mesma coluna do texto.
                 Some(d) if d.fonte => {
@@ -122,8 +152,6 @@ impl App {
                         esquema_imagens,
                         caminho,
                         altura_total,
-                        alturas,
-                        chave_alturas,
                         ..
                     } = d;
                     // id_salt pelo caminho: cada arquivo guarda a própria posição de rolagem.
@@ -149,18 +177,6 @@ impl App {
                                 secoes_y.resize(analise.secoes.len(), 0.0);
                                 let alertas = markdown::alertas(ui.visuals().dark_mode);
                                 let fundo_busca = tema::misturar(p.fundo, p.destaque, 0.42);
-                                // As alturas medidas valem enquanto largura, texto, tema e busca não mudam.
-                                let chave = format!(
-                                    "{largura:.0}|{tamanho_texto}|{}|{}",
-                                    ui.visuals().dark_mode,
-                                    padrao.as_ref().map_or("", |r| r.as_str())
-                                );
-                                if *chave_alturas != chave || alturas.len() != analise.secoes.len() {
-                                    *chave_alturas = chave;
-                                    *alturas = vec![None; analise.secoes.len()];
-                                }
-                                // Desenha só o que está a até uma tela de distância da parte visível.
-                                let visivel = ui.clip_rect().expand2(vec2(0.0, ui.clip_rect().height()));
                                 for (i, secao) in analise.secoes.iter().enumerate() {
                                     // Cada seção começa num título: um respiro a mais antes dele
                                     // (mais espaço acima do título que abaixo).
@@ -168,30 +184,23 @@ impl App {
                                         ui.add_space(12.0);
                                     }
                                     let y0 = ui.cursor().top();
-                                    let longe = alturas[i].is_some_and(|h| y0 > visivel.bottom() || y0 + h < visivel.top());
-                                    let medir_de_novo = rolar_para.is_some_and(|(alvo, _)| alvo == i);
-                                    if longe && !medir_de_novo {
-                                        ui.add_space(alturas[i].unwrap_or_default());
-                                    } else {
-                                        let texto = match &padrao {
-                                            Some(re) => Cow::Owned(markdown::destacar(&secao.texto, re)),
-                                            None => Cow::Borrowed(secao.texto.as_str()),
-                                        };
-                                        ui.push_id(i, |ui| {
-                                            if padrao.is_some() {
-                                                ui.visuals_mut().code_bg_color = fundo_busca;
-                                            }
-                                            CommonMarkViewer::new()
-                                                .syntax_theme_light(sintaxe::CLARO)
-                                                .syntax_theme_dark(sintaxe::ESCURO)
-                                                .default_implicit_uri_scheme(esquema_imagens.as_str())
-                                                .alerts(alertas.clone())
-                                                .show(ui, cache, &texto);
-                                        });
-                                        // O egui_commonmark zera os links a cada `show`: lê logo depois.
-                                        links.extend(cache.link_hooks().iter().filter(|(_, &c)| c).map(|(l, _)| l.clone()));
-                                        alturas[i] = Some(ui.cursor().top() - y0);
-                                    }
+                                    let texto = match &padrao {
+                                        Some(re) => Cow::Owned(markdown::destacar(&secao.texto, re)),
+                                        None => Cow::Borrowed(secao.texto.as_str()),
+                                    };
+                                    ui.push_id(i, |ui| {
+                                        if padrao.is_some() {
+                                            ui.visuals_mut().code_bg_color = fundo_busca;
+                                        }
+                                        CommonMarkViewer::new()
+                                            .syntax_theme_light(sintaxe::CLARO)
+                                            .syntax_theme_dark(sintaxe::ESCURO)
+                                            .default_implicit_uri_scheme(esquema_imagens.as_str())
+                                            .alerts(alertas.clone())
+                                            .show(ui, cache, &texto);
+                                    });
+                                    // O egui_commonmark zera os links a cada `show`: lê logo depois.
+                                    links.extend(cache.link_hooks().iter().filter(|(_, &c)| c).map(|(l, _)| l.clone()));
                                     let y1 = ui.cursor().top();
                                     secoes_y[i] = y0 - origem;
                                     // "#" ao lado do título, ao passar o mouse: copia `arquivo.md#ancora`.
@@ -424,8 +433,20 @@ impl App {
             .resizable(true)
             .default_width(240.0)
             .width_range(170.0..=420.0)
-            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 10 }))
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.fundo)
+                    .corner_radius(CornerRadius { nw: 0, ne: 0, sw: 0, se: RAIO_CARTAO })
+                    .outer_margin(Margin { left: 0, right: MARGEM_CARTAO as i8, top: 0, bottom: MARGEM_CARTAO as i8 })
+                    .inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 10 }),
+            )
             .show(ctx, |ui| {
+                let r = ui.max_rect();
+                let caixa = egui::Rect::from_min_max(r.min - vec2(10.0, 14.0), r.max + vec2(10.0, 10.0));
+                somar_cartao(ui.ctx(), caixa);
+                ui.style_mut().visuals.clip_rect_margin = 0.0;
+                ui.painter().vline(caixa.left() + 0.5, caixa.y_range(), Stroke::new(1.0_f32, p.borda));
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.label(RichText::new("Sumário").size(12.0).color(p.fraco));

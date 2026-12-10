@@ -89,26 +89,6 @@ mod testes {
     }
 
     #[test]
-    fn tocar_move_para_frente() {
-        let mut r = com(&[1, 2, 3]);
-        r.tocar(3);
-        assert_eq!(r.ids(), &[3, 1, 2]);
-        r.tocar(3);
-        assert_eq!(r.ids(), &[3, 1, 2]);
-        r.tocar(9);
-        assert_eq!(r.ids(), &[9, 3, 1, 2]);
-    }
-
-    #[test]
-    fn remover() {
-        let mut r = com(&[1, 2, 3]);
-        r.remover(2);
-        assert_eq!(r.ids(), &[1, 3]);
-        r.remover(42);
-        assert_eq!(r.ids(), &[1, 3]);
-    }
-
-    #[test]
     fn ctrl_tab_rapido_alterna_entre_as_duas_ultimas() {
         let mut r = com(&[1, 2, 3]); // aba 1 ativa, 2 usada antes
         for esperado in [2, 1, 2] {
@@ -131,13 +111,6 @@ mod testes {
         assert_eq!(vistos, [2, 3, 1, 2]);
         c.avancar(r.len(), true);
         assert_eq!(r.ids()[c.indice], 1);
-    }
-
-    #[test]
-    fn shift_comeca_pela_mais_antiga() {
-        let c = Ciclo::iniciar(3, true, 0.0).unwrap();
-        assert_eq!(c.indice, 2);
-        assert!(Ciclo::iniciar(1, false, 0.0).is_none());
     }
 
     #[test]

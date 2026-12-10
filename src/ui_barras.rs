@@ -67,7 +67,61 @@ pub(crate) const ALTURA_ABA: f32 = 48.0;
 
 pub(crate) const PASSO_ABA: f32 = 50.0;
 
-pub(crate) const ALTURA_TOPO: f32 = 46.0;
+pub(crate) const ALTURA_TOPO: f32 = 44.0;
+
+/// Faixa do alto da janela (menu, barra lateral e botões da janela).
+pub(crate) const ALTURA_FAIXA: f32 = 36.0;
+
+/// O painel do documento é um cartão arredondado, afastado das bordas da janela.
+pub(crate) const MARGEM_CARTAO: f32 = 8.0;
+pub(crate) const RAIO_CARTAO: u8 = 12;
+
+/// Junta `r` ao retângulo do cartão deste quadro (cabeçalho, texto e sumário).
+pub(crate) fn somar_cartao(ctx: &egui::Context, r: egui::Rect) {
+    let id = egui::Id::new("cartao");
+    let nr = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let atual = d.get_temp::<(u64, egui::Rect)>(id).filter(|(q, _)| *q == nr).map_or(r, |(_, c)| c.union(r));
+        d.insert_temp(id, (nr, atual));
+    });
+}
+
+/// Fundo da janela: a cor da barra lateral, que aparece em volta do cartão.
+pub(crate) fn fundo_da_janela(ctx: &egui::Context, p: &Paleta) {
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.screen_rect(), 0.0, p.sidebar);
+}
+
+/// Borda fina em volta do cartão (por cima do conteúdo, que não chega até ela).
+pub(crate) fn borda_do_cartao(ctx: &egui::Context, p: &Paleta) {
+    let nr = ctx.cumulative_pass_nr();
+    let Some((q, r)) = ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::new("cartao"))) else { return };
+    if q != nr {
+        return;
+    }
+    let pintor = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("borda_cartao")));
+    pintor.rect_stroke(r, RAIO_CARTAO, Stroke::new(1.0_f32, p.borda), egui::StrokeKind::Inside);
+}
+
+/// Botão "Sumário" do cabeçalho: ícone e texto; ligado, ganha o fundo da aba ativa.
+pub(crate) fn botao_sumario(ui: &mut Ui, p: &Paleta, ligado: bool) -> egui::Response {
+    let g = ui.fonts(|f| f.layout_no_wrap("Sumário".to_owned(), FontId::proportional(13.0), p.texto));
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 28.0), Sense::click());
+    let fundo = if ligado {
+        p.selecionado
+    } else if resp.hovered() {
+        p.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 8.0, fundo);
+    let cor_icone = if ligado { p.destaque_texto } else { p.fraco };
+    let cor_texto = if ligado || resp.hovered() { p.texto } else { p.fraco };
+    let r_icone = egui::Rect::from_center_size(rect.left_center() + vec2(17.0, 0.0), vec2(13.0, 12.0));
+    icones::desenhar(ui.painter(), r_icone, Icone::Sumario, cor_icone);
+    ui.painter().galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, cor_texto);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, ligado, "Sumário"));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
 
 /// Sem a moldura do sistema, desenha uma borda fina em volta da janela (exceto maximizada).
 pub(crate) fn borda_da_janela(ctx: &egui::Context, p: &Paleta) {
@@ -166,7 +220,6 @@ impl App {
                 ("Fechar aba", Acao::FecharAba),
                 ("Abrir no editor", Acao::AbrirNoEditor),
                 ("Ver o Markdown", Acao::VerFonte),
-                ("Abrir por nome…", Acao::AbrirPorNome),
                 ("Buscar…", Acao::Buscar),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
@@ -177,7 +230,6 @@ impl App {
             for (rotulo, a) in [
                 ("Barra lateral", Acao::AlternarSidebar),
                 ("Sumário", Acao::AlternarSumario),
-                ("Árvore de pastas", Acao::AlternarArvore),
                 ("Configurações", Acao::Configuracoes),
             ] {
                 if item_menu(ui, rotulo, &atalho(a)) {
@@ -197,6 +249,11 @@ impl App {
                 }
             }
             ui.separator();
+            if item_menu(ui, "Atualizar pelo código", "") {
+                if let Err(e) = instalador::atualizar_em_terminal() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("erro_atualizar"), e));
+                }
+            }
             if item_menu(ui, "Sobre o Leitor MD", &atalho(Acao::Sobre)) {
                 acoes.push(Acao::Sobre);
             }
@@ -299,7 +356,7 @@ impl App {
             return;
         }
         let titulo = self.docs.get(self.ativa).map_or_else(|| "Leitor MD".to_owned(), |d| d.titulo());
-        let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::ModoFoco));
+        let atalho = formatar_atalho(ctx, &self.cfg.atalho(Acao::ModoFoco));
         let tela_cheia = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         let mut sair = false;
         egui::Area::new(id)
@@ -336,6 +393,47 @@ impl App {
         }
     }
 
+    /// Faixa fina no alto da janela, da largura toda: menu e barra lateral à esquerda,
+    /// minimizar, maximizar e fechar à direita. Serve para arrastar a janela.
+    pub(crate) fn faixa(&mut self, ctx: &egui::Context, p: &Paleta) {
+        let mut acoes: Vec<Acao> = Vec::new();
+        let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let mut botao_maximizar = None;
+        egui::TopBottomPanel::top("faixa")
+            .exact_height(ALTURA_FAIXA)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 8, right: 0, top: 0, bottom: 0 }))
+            .show(ctx, |ui| {
+                area_de_arrasto(ui, "arrastar_faixa");
+                ui.horizontal_centered(|ui| {
+                    self.botoes_nav(ui, &mut acoes);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if icones::botao_janela(ui, Janela::Fechar, ALTURA_FAIXA, false).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        let tipo = if maximizada { Janela::Restaurar } else { Janela::Maximizar };
+                        let r = icones::botao_janela(ui, tipo, ALTURA_FAIXA, sobre_maximizar());
+                        if r.clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximizada));
+                        }
+                        botao_maximizar = Some(r.rect);
+                        if icones::botao_janela(ui, Janela::Minimizar, ALTURA_FAIXA, false).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                    });
+                });
+            });
+        // No Windows, o botão de maximizar responde como o do sistema (menu do Snap Layouts).
+        #[cfg(windows)]
+        janela_windows::definir_botao_maximizar(ctx, botao_maximizar);
+        let _ = botao_maximizar;
+        for a in acoes {
+            self.executar(a, ctx);
+        }
+    }
+
+    /// Cabeçalho do painel do documento: nome, caminho (com o botão de copiar) e o botão do sumário.
     pub(crate) fn topo(&mut self, ctx: &egui::Context, p: &Paleta) {
         let mut acoes: Vec<Acao> = Vec::new();
         let doc = self.docs.get(self.ativa).map(|d| (d.titulo(), trilha(&d.caminho), d.caminho.display().to_string()));
@@ -346,42 +444,35 @@ impl App {
                 etiquetas.push((c, "O arquivo não está em UTF-8; foi convertido para exibir".to_owned()));
             }
             if d.fonte {
-                let atalho = formatar_atalho(&ctx, &self.cfg.atalho(Acao::VerFonte));
+                let atalho = formatar_atalho(ctx, &self.cfg.atalho(Acao::VerFonte));
                 etiquetas.push(("Markdown", format!("Mostrando o código-fonte ({atalho} volta ao texto)")));
             }
         }
-        let cfg = &self.cfg;
-        let maximizada = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        let mut botao_maximizar = None;
+        let sumario_aberto = self.cfg.sumario_aberto;
+        let dica_sumario = format!("Sumário ({})", formatar_atalho(ctx, &self.cfg.atalho(Acao::AlternarSumario)));
+        let esquerda = if self.cfg.sidebar_aberta { 0 } else { MARGEM_CARTAO as i8 };
 
         egui::TopBottomPanel::top("topo")
             .exact_height(ALTURA_TOPO)
-            .frame(egui::Frame::new().fill(p.fundo).inner_margin(Margin { left: 8, right: 0, top: 0, bottom: 0 }))
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.fundo)
+                    .corner_radius(CornerRadius { nw: RAIO_CARTAO, ne: RAIO_CARTAO, sw: 0, se: 0 })
+                    .outer_margin(Margin { left: esquerda, right: MARGEM_CARTAO as i8, top: 0, bottom: 0 })
+                    .inner_margin(Margin { left: 16, right: 8, top: 0, bottom: 0 }),
+            )
             .show(ctx, |ui| {
-                area_de_arrasto(ui, "arrastar_topo");
+                let r = ui.max_rect();
+                let caixa = egui::Rect::from_min_max(egui::pos2(r.left() - 16.0, r.top()), egui::pos2(r.right() + 8.0, r.bottom()));
+                somar_cartao(ui.ctx(), caixa);
+                ui.painter().hline(caixa.x_range(), caixa.bottom() - 0.5, Stroke::new(1.0_f32, p.borda));
                 ui.horizontal_centered(|ui| {
-                    if !cfg.sidebar_aberta {
-                        self.botoes_nav(ui, &mut acoes);
-                    }
-
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        if icones::botao_janela(ui, Janela::Fechar, ALTURA_TOPO, false).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        if doc.is_some() && botao_sumario(ui, p, sumario_aberto).on_hover_text(&dica_sumario).clicked() {
+                            acoes.push(Acao::AlternarSumario);
                         }
-                        let tipo = if maximizada { Janela::Restaurar } else { Janela::Maximizar };
-                        let r = icones::botao_janela(ui, tipo, ALTURA_TOPO, sobre_maximizar());
-                        if r.clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximizada));
-                        }
-                        botao_maximizar = Some(r.rect);
-                        if icones::botao_janela(ui, Janela::Minimizar, ALTURA_TOPO, false).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                        ui.add_space(12.0);
-
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add_space(14.0);
                             ui.spacing_mut().item_spacing.x = 10.0;
                             match &doc {
                                 Some((nome, pasta, completo)) => {
@@ -391,9 +482,14 @@ impl App {
                                             .selectable(false),
                                     )
                                     .on_hover_text(completo);
-                                    // separador fino entre o nome e o caminho
-                                    let (sep, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
-                                    ui.painter().rect_filled(sep, 0.0, p.borda);
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
+                                                .wrap_mode(TextWrapMode::Truncate)
+                                                .sense(Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(completo);
                                     // botão de copiar o caminho completo; vira um "ok" por um instante
                                     let id_copia = egui::Id::new("caminho_copiado");
                                     let agora = ctx.input(|i| i.time);
@@ -404,19 +500,7 @@ impl App {
                                     if copiado {
                                         ctx.request_repaint_after(std::time::Duration::from_millis(1600));
                                     }
-                                    if b.clicked() {
-                                        ctx.copy_text(completo.clone());
-                                        ctx.data_mut(|d| d.insert_temp(id_copia, agora));
-                                    }
-                                    let r = ui
-                                        .add(
-                                            egui::Label::new(RichText::new(pasta).color(p.fraco).size(12.5))
-                                                .wrap_mode(TextWrapMode::Truncate)
-                                                .sense(Sense::click()),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text(completo);
-                                    if r.clicked() {
+                                    if b.clicked() || r.clicked() {
                                         ctx.copy_text(completo.clone());
                                         ctx.data_mut(|d| d.insert_temp(id_copia, agora));
                                     }
@@ -436,11 +520,6 @@ impl App {
                     });
                 });
             });
-
-        // No Windows, o botão de maximizar responde como o do sistema (menu do Snap Layouts).
-        #[cfg(windows)]
-        janela_windows::definir_botao_maximizar(ctx, botao_maximizar);
-        let _ = botao_maximizar;
         for a in acoes {
             self.executar(a, ctx);
         }
@@ -549,7 +628,7 @@ impl App {
             ctx.request_repaint();
         }
         if let Some(id) = self.assentando {
-            if self.anim_abas.get(&id).map_or(true, |v| v.1 == 0.0) {
+            if self.anim_abas.get(&id).is_none_or(|v| v.1 == 0.0) {
                 self.assentando = None;
             }
         }
@@ -612,23 +691,15 @@ impl App {
         let mut mover = None;
         let mut tema_novo = None;
         let mut abrir_atalhos = false;
-        let dica_abrir = format!("Abrir arquivos ({})", formatar_atalho(&ctx, &self.cfg.atalho(Acao::Abrir)));
+        let dica_abrir = format!("Abrir arquivos ({})", formatar_atalho(ctx, &self.cfg.atalho(Acao::Abrir)));
 
         egui::SidePanel::left("sidebar")
             .show_separator_line(false)
             .resizable(true)
             .default_width(250.0)
             .width_range(190.0..=440.0)
-            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 10 }))
+            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(Margin { left: 8, right: MARGEM_CARTAO as i8, top: 2, bottom: 8 }))
             .show(ctx, |ui| {
-                // cabeçalho da altura do topo: navegação + área para arrastar a janela
-                let (cab, _) = ui.allocate_exact_size(vec2(ui.available_width(), ALTURA_TOPO), Sense::hover());
-                let arr = ui.interact(cab, ui.id().with("arrastar_sidebar"), Sense::click_and_drag());
-                tratar_arrasto(ui.ctx(), &arr);
-                let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(cab).layout(Layout::left_to_right(Align::Center)));
-                filho.add_space(-2.0);
-                self.botoes_nav(&mut filho, &mut acoes);
-
                 // pé da barra: nome do programa e a engrenagem com as opções
                 egui::TopBottomPanel::bottom("pe_sidebar")
                     .show_separator_line(false)
@@ -659,7 +730,6 @@ impl App {
                             });
                         });
                     });
-                ui.add_space(6.0);
                 if botao_lista(ui, p, Icone::Mais, "Abrir arquivo").on_hover_text(&dica_abrir).clicked() {
                     abrir = true;
                 }
@@ -681,9 +751,6 @@ impl App {
 
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     mover = self.lista_de_abas(ui, p, &mut ativar, &mut fechar);
-                    if self.cfg.arvore_aberta {
-                        self.arvore_ui(ui, p);
-                    }
                 });
             });
 

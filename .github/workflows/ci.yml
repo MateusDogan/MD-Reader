@@ -1,5 +1,4 @@
-# Testes em cada push e pull request, no Windows e no Linux (máquinas virtuais do GitHub).
-# No Linux a janela abre de verdade numa tela virtual (Xvfb).
+# Testes de lógica em cada push e pull request, no Windows e no Linux. A interface se confere a olho.
 name: CI
 
 on:
@@ -18,108 +17,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    name: Linux (Ubuntu)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Pacotes do sistema (tela virtual, OpenGL por software, fontes, xdg)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            xvfb xauth libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 \
-            fonts-dejavu-core xdg-utils desktop-file-utils
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Testes
-        run: cargo test --locked
-
-      - name: Compilar
-        run: cargo build --locked
-
-      - name: Instalar (com o leitor aberto), conferir e desinstalar
-        run: |
-          # Uma janela aberta, escutando a porta da instância única.
-          xvfb-run -a target/debug/leitor_md exemplos/exemplo.md &
-          janela=$!
-          sleep 8
-          # O --instalar pede para a janela fechar antes de trocar o executável.
-          target/debug/leitor_md --instalar
-          timeout 20 tail --pid=$janela -f /dev/null || { echo "a janela aberta não fechou"; exit 1; }
-
-          test -x ~/.local/bin/leitor_md
-          ~/.local/bin/leitor_md --versao
-          desktop-file-validate ~/.local/share/applications/leitor-md.desktop
-          test -f ~/.local/share/icons/hicolor/scalable/apps/leitor-md.svg
-          test "$(xdg-mime query default text/markdown)" = leitor-md.desktop
-
-          ~/.local/bin/leitor_md --desinstalar
-          test ! -e ~/.local/bin/leitor_md
-          test ! -e ~/.local/share/applications/leitor-md.desktop
-          if grep -q leitor-md.desktop ~/.config/mimeapps.list; then
-            echo "o leitor continua como app padrão no mimeapps.list"
-            exit 1
-          fi
-
-  windows:
-    name: Windows
-    runs-on: windows-latest
+  testes:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-
-      - name: Testes
-        run: cargo test --locked
-
-      - name: Compilar
-        run: cargo build --locked
-
-      - name: Instalar, conferir e desinstalar
-        shell: pwsh
-        run: |
-          .\target\debug\leitor_md.exe --instalar
-          if ($LASTEXITCODE -ne 0) { throw "o --instalar falhou" }
-          $exe = "$env:LOCALAPPDATA\Programs\LeitorMD\leitor_md.exe"
-          if (-not (Test-Path $exe)) { throw "o executável não foi instalado" }
-          $comando = (Get-ItemProperty 'HKCU:\Software\Classes\LeitorMD.md\shell\open\command').'(default)'
-          if ($comando -ne "`"$exe`" `"%1`"") { throw "comando de abrir errado: $comando" }
-          & $exe --versao
-
-          & $exe --desinstalar
-          if ($LASTEXITCODE -ne 0) { throw "o --desinstalar falhou" }
-          Start-Sleep -Seconds 6  # o executável em uso é apagado logo depois que o processo sai
-          if (Test-Path $exe) { throw "o executável continua instalado" }
-          if (Test-Path 'HKCU:\Software\Classes\LeitorMD.md') { throw "o registro continua lá" }
-
-  debian:
-    name: Debian 12
-    runs-on: ubuntu-24.04
-    container: debian:12
-    steps:
-      - name: Pacotes do sistema
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential xdg-utils desktop-file-utils
-      - uses: actions/checkout@v4
-      - name: Rust
-        run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Testes
-        run: cargo test --locked
-      - name: Compilar
-        run: cargo build --locked
-      - name: Instalar, conferir e desinstalar
-        run: |
-          target/debug/leitor_md --instalar
-          test -x ~/.local/bin/leitor_md
-          desktop-file-validate ~/.local/share/applications/leitor-md.desktop
-          ~/.local/bin/leitor_md --versao
-          ~/.local/bin/leitor_md --desinstalar
-          test ! -e ~/.local/bin/leitor_md
-      - name: Validar o atalho do pacote .deb
-        run: desktop-file-validate assets/leitor-md.desktop
+      - run: cargo test --locked

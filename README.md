@@ -14,28 +14,23 @@ Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 
 ## Instalar
 
-O próprio executável se instala, sem administrador e sem scripts. Baixe a versão mais nova em
-[Releases](https://github.com/MateusDogan/MD-Reader/releases) e rode `--instalar`:
-
-```powershell
-# Windows
-curl.exe -L -o leitor_md.exe https://github.com/MateusDogan/MD-Reader/releases/latest/download/leitor_md-windows-x86_64.exe
-.\leitor_md.exe --instalar
-```
+O leitor é instalado a partir do código. Com o Rust instalado
+([como instalar](#compilar)):
 
 ```bash
-# Linux
-curl -L -o leitor_md https://github.com/MateusDogan/MD-Reader/releases/latest/download/leitor_md-linux-x86_64
-chmod +x leitor_md && ./leitor_md --instalar
+git clone https://github.com/MateusDogan/MD-Reader.git
+cd MD-Reader
+cargo instalar
 ```
 
-Enquanto o repositório for privado, esses links pedem login: baixe pela página de Releases
-ou instale [a partir do código](#compilar).
+O `cargo instalar` compila e o próprio executável se instala, sem administrador. Depois, para
+atualizar: botão **Atualizar pelo código** na janela Sobre (`F1`), ou `leitor_md --atualizar`
+de qualquer pasta, ou `git pull` e `cargo instalar` dentro da pasta do código.
 
 | Comando | O que faz |
 |---|---|
 | `leitor_md --instalar` | Copia o executável para a pasta do usuário e associa `.md` e `.markdown` |
-| `leitor_md --atualizar` | Baixa a versão mais nova publicada em Releases e a instala |
+| `leitor_md --atualizar` | Na pasta do código de onde foi compilado: `git pull`, compila e instala |
 | `leitor_md --desinstalar` | Remove o executável e as associações (a configuração fica) |
 | `leitor_md --versao` / `--ajuda` | Mostra a versão / os comandos |
 
@@ -54,10 +49,6 @@ ou instale [a partir do código](#compilar).
   Start-Process "ms-settings:defaultapps?registeredAppUser=LeitorMD"
   ```
 
-- O `--atualizar` usa o `curl` (já vem no Windows 10/11; no Debian: `sudo apt install curl`).
-  Num repositório privado ele precisa de um token: `GITHUB_TOKEN`, `GH_TOKEN` ou a credencial
-  que o git guardou para o github.com.
-
 ## Recursos
 
 **Leitura**
@@ -73,7 +64,6 @@ ou instale [a partir do código](#compilar).
 - Ver o Markdown cru (`Ctrl+U`) e copiar o link de um título pelo botão `#` ao lado dele.
 - Teclas de leitura: `j`/`k` e setas, `Espaço`/`Shift+Espaço`, `PageUp`/`PageDown`, `g`/`Home` e `G`/`End`.
 - Arquivos fora do UTF-8 (UTF-16, Windows-1252) abrem convertidos, com a codificação indicada no topo.
-- Documentos grandes: só as seções perto da tela são desenhadas.
 - `<br>` e `<kbd>` dentro do Markdown viram quebra de linha e código.
 - Janela "Sobre" (`F1`). No Windows 11: cantos arredondados, sombra e Snap Layouts no botão de maximizar.
 - Modo foco (`F11`): só o texto, em tela cheia (opcional). Encostar o mouse no alto mostra uma barra para sair.
@@ -85,14 +75,13 @@ ou instale [a partir do código](#compilar).
 - Instância única: abrir outro `.md` (por duplo clique, por exemplo) vira uma aba na janela aberta.
 - Recarrega sozinho quando o arquivo é salvo em outro editor; arrastar arquivos para a janela abre cada um numa aba.
 - Sessão: reabre as abas da última vez, cada uma na rolagem em que estava. Recentes no menu ☰ e na tela inicial.
-- Árvore da pasta do arquivo ativo na barra lateral, abaixo das abas (só pastas com Markdown; `Ctrl+Shift+E` mostra ou esconde).
-- `Ctrl+P`: abrir arquivo por nome em todo o PC. Usa o Everything (`es.exe`) no Windows e `plocate`, `locate` ou `fd` no Linux; sem eles, busca só na pasta do arquivo aberto.
 - Abrir no editor externo (`Ctrl+E`, editor configurável).
 - Nomes sem a extensão `.md` nas abas e no topo; ao lado do nome, o caminho com um botão para copiá-lo.
 
 **Visual e configurações**
-- Tons quentes, no estilo do app do Claude: barra lateral com as abas na altura toda (pode ser
-  escondida) e barra superior com o nome e o caminho do arquivo e os botões da janela.
+- Tema escuro em grafite com destaque terracota (ou claro): o documento fica num cartão
+  arredondado, com o nome e o caminho do arquivo no cabeçalho e o botão do Sumário; barra
+  lateral com as abas (pode ser escondida).
 - Configurações (engrenagem ou `Ctrl+,`): tema (sistema, claro ou escuro), cor de destaque,
   tamanho e largura do texto, atalhos personalizáveis, tela cheia no modo foco e `Ctrl+W` na
   última aba fechando o programa. Tudo fica salvo entre sessões.
@@ -104,8 +93,6 @@ Os padrões abaixo podem ser trocados em Configurações → Atalhos.
 | Atalho | Ação |
 |---|---|
 | `Ctrl+O` | Abrir arquivos |
-| `Ctrl+P` | Abrir arquivo por nome |
-| `Ctrl+Shift+E` | Mostrar/ocultar a árvore de pastas |
 | `Ctrl+W` | Fechar a aba atual (durante o Ctrl+Tab, a aba destacada). Na última aba, fecha o programa |
 | `F5` | Recarregar |
 | `Ctrl+B` | Mostrar/ocultar a barra lateral |
@@ -175,48 +162,28 @@ No Windows, `cargo check --target x86_64-unknown-linux-gnu --tests` confere o c�
 cargo test
 ```
 
-Os testes automáticos (só lógica, sem abrir janela) cobrem a ordem do Ctrl+Tab, o histórico, a análise do Markdown, os atalhos, o
-protocolo da instância única e o registro das associações (no Windows, numa chave temporária
-do registro; no Linux, numa pasta temporária).
-
-A interface se confere a olho: `cargo run -- exemplos/recursos.md`.
+Poucos testes, só de lógica que pode quebrar sem aparecer na tela: a ordem do Ctrl+Tab, o corte
+do Markdown em seções (notas de rodapé e referências), o destaque da busca, a rolagem da rodinha,
+a leitura de arquivos em Windows-1252 e o registro das associações (no Windows, numa chave
+temporária do registro; no Linux, numa pasta temporária). A interface se confere a olho:
+`cargo run -- exemplos/recursos.md`.
 
 | Variável | Efeito |
 |---|---|
 | `LEITOR_NOVA_JANELA` | Abre uma janela independente, sem passar os arquivos para a já aberta |
-| `GITHUB_TOKEN` / `GH_TOKEN` | Token usado pelo `--atualizar` num repositório privado |
 
-### CI e versões (GitHub Actions)
-
-- **`ci.yml`**, em cada push e pull request:
-  - Linux (Ubuntu 24.04): testes, compilação e instalação
-    com uma janela aberta numa tela virtual (Xvfb, OpenGL por software); a janela precisa fechar sozinha. Valida o `.desktop`,
-    confere o `xdg-mime` e desinstala.
-  - Windows: testes, compilação, instalação (conferindo o registro) e desinstalação.
-- **`release.yml`**, ao enviar uma tag `vX.Y.Z` igual à versão do `Cargo.toml`: compila em
-  release no Windows e no Linux (Ubuntu 22.04, para rodar no Debian 12 e mais novos) e publica
-  os executáveis em Releases, com os nomes que o `--atualizar` procura.
-
-Para lançar uma versão: suba a `version` no `Cargo.toml`, faça o commit e envie a tag.
-
-```bash
-git tag -a v0.2.1 -m "Leitor MD 0.2.1" && git push origin v0.2.1
-```
-
-Num repositório privado, os minutos de Actions saem da cota da conta (no plano gratuito,
-2.000 minutos por mês; no Windows cada minuto conta em dobro).
+A CI (`.github/workflows/ci.yml`) roda o `cargo test` no Linux e no Windows a cada push.
 
 ## Estrutura do projeto
 
 | Caminho | Conteúdo |
 |---|---|
 | `src/main.rs` | Estado do app, abas, busca, `update` e `main` |
+| `src/rodinha.rs` | Rolagem pela rodinha do mouse (espalha os pacotes da roda livre) |
 | `src/documento.rs` | Um arquivo aberto: leitura, recarga ao salvar, nomes |
 | `src/atalhos.rs` | Ações, atalhos de teclado, gravação de atalhos e teclas de leitura |
 | `src/ui_barras.rs` | Topo, barra lateral, abas, menu ☰, modo foco e bordas da janela |
 | `src/ui_conteudo.rs` | Texto do documento, busca, sumário e painel do Ctrl+Tab |
-| `src/arquivos.rs` | Busca de arquivos por nome (Everything, plocate, fd) e listagem da árvore |
-| `src/ui_arquivos.rs` | Árvore de pastas e janela do `Ctrl+P` |
 | `src/ui_config.rs` | Janelas de Configurações e Sobre |
 | `src/config.rs` | Configuração salva e ações com atalho |
 | `src/markdown.rs` | Análise do Markdown: front-matter, seções, títulos, links internos e busca |
@@ -229,20 +196,18 @@ Num repositório privado, os minutos de Actions saem da cota da conta (no plano 
 | `vendor/` | Cópia ajustada do egui_commonmark ([LEIA-ME](vendor/LEIA-ME.md)) |
 | `exemplos/` | Arquivos para testar; `tipografia.md` mostra todos os casos da tipografia |
 | `assets/leitor-md.svg` | Ícone |
-| `CLAUDE.md` | Contexto e decisões do projeto, para continuar o trabalho numa conversa nova |
 
 ## Pendências
 
-O backlog fica nas [issues](https://github.com/MateusDogan/MD-Reader/issues), com prioridade de P1 (mais alta) a P4.
+O que falta depois da 0.3.0:
 
-| # | Prioridade | Pendência |
-|---|---|---|
-| [#18](https://github.com/MateusDogan/MD-Reader/issues/18) | P2 | Conferir à mão no Windows 11: bordas, tela cheia, janela vindo para a frente, Snap Layouts e gravação de atalhos |
-| [#12](https://github.com/MateusDogan/MD-Reader/issues/12) | P4 | Debian: testar a janela de verdade (incluindo Wayland). A CI em `debian:12` e o `.deb` já existem |
-
-Fora do escopo, por decisão: exportar (HTML/PDF/imprimir), fórmulas e diagramas, temas extras,
-busca no conteúdo das pastas, assinar o `.exe` e interface em inglês. A distribuição é pelo git.
-Ainda sem issue: barra de status e aviso de versão nova (baixa prioridade).
+1. **Buscar arquivos por nome**: abrir um arquivo digitando parte do nome.
+2. **Árvore de pastas ou agrupamento das abas** na barra lateral.
+3. **Recarregar mostrando a diferença**: quando o arquivo muda no disco, destacar o que mudou.
+4. **Editor**: editar e salvar o arquivo, criar um arquivo novo e "salvar como".
+5. **Instalador e atualizador melhores** no Windows e no Linux (Debian).
+6. **Centralizar melhor** a coluna de leitura.
+7. **Leitor duplo**: dois documentos lado a lado.
 
 ## Licença
 

@@ -21,11 +21,6 @@ pub(crate) struct Documento {
     pub(crate) secoes_y: Vec<f32>,
     /// Fim do último trecho desenhado (para a altura da última seção).
     pub(crate) altura_total: f32,
-    /// Altura de cada seção da última vez que foi desenhada. Seções longe da tela não são
-    /// desenhadas: viram um espaço desta altura (documentos grandes, #22).
-    pub(crate) alturas: Vec<Option<f32>>,
-    /// Largura, tamanho do texto, tema e busca com que as alturas foram medidas.
-    pub(crate) chave_alturas: String,
     /// Rolar até esta seção (e fração dela) no próximo quadro.
     pub(crate) rolar_para: Option<(usize, f32)>,
     /// Mostrando o Markdown cru (Ctrl+U) em vez do texto renderizado.
@@ -55,8 +50,6 @@ impl Documento {
             restaurar: None,
             secoes_y: Vec::new(),
             altura_total: 0.0,
-            alturas: Vec::new(),
-            chave_alturas: String::new(),
             rolar_para: None,
             fonte: false,
             _watcher: watcher,
@@ -69,7 +62,6 @@ impl Documento {
     /// Recalcula seções e registra os links internos (o leitor trata o clique neles).
     pub(crate) fn analisar(&mut self) {
         self.analise = markdown::analisar(&self.texto);
-        self.alturas.clear();
         for l in &self.analise.links_internos {
             if self.cache.get_link_hook(l).is_none() {
                 self.cache.add_link_hook(l.clone());

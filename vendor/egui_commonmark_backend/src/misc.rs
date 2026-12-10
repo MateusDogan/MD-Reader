@@ -473,8 +473,22 @@ impl CodeBlock {
         text: &str,
     ) -> egui::text::LayoutJob {
         if let Some(syntax) = cache.ps.find_syntax_by_extension(extension) {
+            // Leitor MD: guarda o resultado. Colorir com o syntect a cada quadro custava
+            // ~2 ms por bloco de código e fazia a rolagem perder quadros.
+            let tema = cache.curr_theme(ui, options);
+            let fonte = TextStyle::Monospace.resolve(ui.style());
+            let id = egui::Id::new((
+                "leitor_md_codigo",
+                text,
+                extension,
+                std::ptr::from_ref(tema) as usize,
+                format!("{fonte:?}"),
+            ));
+            if let Some(job) = ui.ctx().data(|d| d.get_temp::<egui::text::LayoutJob>(id)) {
+                return job;
+            }
             let mut job = egui::text::LayoutJob::default();
-            let mut h = HighlightLines::new(syntax, cache.curr_theme(ui, options));
+            let mut h = HighlightLines::new(syntax, tema);
 
             for line in LinesWithEndings::from(text) {
                 let ranges = h.highlight_line(line, &cache.ps).unwrap();
@@ -491,6 +505,7 @@ impl CodeBlock {
                 }
             }
 
+            ui.ctx().data_mut(|d| d.insert_temp(id, job.clone()));
             job
         } else {
             simple_highlighting(ui, text, extension)

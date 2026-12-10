@@ -1,4 +1,3 @@
 * text=auto eol=lf
-*.png binary
 # exemplo gravado em Windows-1252 de propósito
 exemplos/windows-1252.md binary

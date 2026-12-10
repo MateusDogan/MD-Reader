@@ -1,3 +1,5 @@
 /target
 # prints soltos na raiz (o repositório não guarda prints)
 /*.png
+# contexto local do Claude Code (não vai para o repositório)
+/CLAUDE.md

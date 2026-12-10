@@ -1,5 +1,5 @@
 //! No Windows, embute o ícone e as informações de versão no executável (Explorer, barra de
-//! tarefas, "Abrir com"). O `.ico` é gerado a partir do SVG: `cargo test gerar_ico -- --ignored`.
+//! tarefas, "Abrir com").
 
 /// Identificação da compilação (commit do git, com `+` se há mudanças não commitadas), para
 /// distinguir duas versões com o mesmo número.

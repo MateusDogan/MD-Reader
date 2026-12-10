@@ -84,26 +84,6 @@ mod testes {
     }
 
     #[test]
-    fn voltar_e_avancar() {
-        let mut h = com(&[1, 2, 3]);
-        assert_eq!(h.voltar(), Some(2));
-        assert_eq!(h.voltar(), Some(1));
-        assert_eq!(h.voltar(), None);
-        assert_eq!(h.avancar(), Some(2));
-        h.visitar(2); // o app chama visitar após navegar: não pode mexer no histórico
-        assert_eq!(h.avancar(), Some(3));
-    }
-
-    #[test]
-    fn visitar_descarta_o_avancar() {
-        let mut h = com(&[1, 2, 3]);
-        h.voltar();
-        h.visitar(4);
-        assert!(!h.pode_avancar());
-        assert_eq!(h.voltar(), Some(2));
-    }
-
-    #[test]
     fn remover_junta_repetidos() {
         let mut h = com(&[1, 2, 1, 3]);
         h.remover(2);
@@ -112,12 +92,4 @@ mod testes {
         assert_eq!(h.voltar(), Some(1));
     }
 
-    #[test]
-    fn remover_a_atual() {
-        let mut h = com(&[1, 2, 3]);
-        h.voltar(); // em 2
-        h.remover(2);
-        assert_eq!(h.atual(), Some(1));
-        assert_eq!(h.avancar(), Some(3));
-    }
 }

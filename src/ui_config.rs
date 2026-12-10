@@ -82,10 +82,13 @@ impl App {
                     ui.add_space(8.0);
                     ui.hyperlink_to(RichText::new("Repositório no GitHub").color(p.destaque_texto), instalador::REPOSITORIO);
                     ui.add_space(10.0);
-                    ui.label(RichText::new("Para atualizar, rode no terminal:").size(12.5).color(p.fraco));
-                    egui::Frame::new().fill(p.codigo).corner_radius(6.0).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
-                        ui.label(RichText::new("leitor_md --atualizar").monospace().color(p.texto));
-                    });
+                    ui.label(RichText::new("Baixa o código novo (git pull), compila e reinstala.").size(12.5).color(p.fraco));
+                    ui.add_space(4.0);
+                    if ui.add(egui::Button::new("Atualizar pelo código").min_size(vec2(180.0, 30.0))).clicked() {
+                        if let Err(e) = instalador::atualizar_em_terminal() {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("erro_atualizar"), e));
+                        }
+                    }
                     ui.add_space(10.0);
                     ui.label(RichText::new("Licença MIT · © 2026 Mateus Oliveira Dogan").size(12.0).color(p.fraco));
                     ui.add_space(12.0);
