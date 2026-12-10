@@ -1,20 +1,25 @@
-<img src="assets/leitor-md.svg" alt="Símbolo do Leitor MD" width="96" align="right">
+<p align="center">
+  <img src="assets/leitor-md.svg" alt="" width="80">
+</p>
 
-# MD Reader (Leitor MD)
+<h1 align="center">Leitor MD</h1>
 
-Leitor de Markdown leve e nativo, em Rust, para Windows e Linux (Debian).
-Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
-[egui](https://github.com/emilk/egui). O executável tem cerca de 10 MB no Windows e 16 MB no Linux.
+<p align="center">
+  Leitor de Markdown leve e nativo para Windows e Linux, feito em Rust.<br>
+  Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com <a href="https://github.com/emilk/egui">egui</a>.
+</p>
 
-![Leitor MD no tema escuro](assets/tela.png)
+<p align="center">
+  <a href="#instalar">Instalar</a> ·
+  <a href="#recursos">Recursos</a> ·
+  <a href="#atalhos">Atalhos</a> ·
+  <a href="#desenvolvimento">Desenvolvimento</a> ·
+  <a href="#pendências">Pendências</a>
+</p>
 
-- [Instalar](#instalar)
-- [Recursos](#recursos)
-- [Atalhos](#atalhos)
-- [Desenvolvimento](#desenvolvimento)
-- [Estrutura do projeto](#estrutura-do-projeto)
-- [Pendências](#pendências)
-- [Licença](#licença)
+<p align="center">
+  <img src="assets/tela.png" alt="Leitor MD no tema escuro, com a barra de abas e o sumário abertos" width="900">
+</p>
 
 ## Instalar
 
@@ -92,7 +97,10 @@ de qualquer pasta, ou `git pull` e `cargo instalar` dentro da pasta do código.
 
 ## Atalhos
 
-Os padrões abaixo podem ser trocados em Configurações → Atalhos.
+Os padrões podem ser trocados em Configurações → Atalhos.
+
+<details>
+<summary>Ver todos os atalhos</summary>
 
 | Atalho | Ação |
 |---|---|
@@ -122,6 +130,8 @@ Fixos:
 | Arrastar uma aba | Mudar a ordem das abas (`Esc` cancela) |
 | `Esc` no modo foco | Sair do modo foco |
 | `Enter` / `Shift+Enter` / `Esc` na busca | Próxima / anterior / fechar |
+
+</details>
 
 ## Desenvolvimento
 
@@ -178,7 +188,10 @@ temporária do registro; no Linux, numa pasta temporária). A interface se confe
 
 A CI (`.github/workflows/ci.yml`) roda o `cargo test` no Linux e no Windows a cada push.
 
-## Estrutura do projeto
+### Estrutura do projeto
+
+<details>
+<summary>Ver os arquivos</summary>
 
 | Caminho | Conteúdo |
 |---|---|
@@ -199,6 +212,8 @@ A CI (`.github/workflows/ci.yml`) roda o `cargo test` no Linux e no Windows a ca
 | `src/instalador.rs` | `--instalar`, `--atualizar`, `--desinstalar` |
 | `vendor/` | Cópia ajustada do egui_commonmark ([LEIA-ME](vendor/LEIA-ME.md)) |
 | `assets/leitor-md.svg` | Ícone |
+
+</details>
 
 ## Pendências
 
