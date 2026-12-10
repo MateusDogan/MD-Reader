@@ -224,8 +224,7 @@ O que falta depois da 0.3.0:
 3. **Recarregar mostrando a diferença**: quando o arquivo muda no disco, destacar o que mudou.
 4. **Editor**: editar e salvar o arquivo, criar um arquivo novo e "salvar como".
 5. **Instalador e atualizador melhores** no Windows e no Linux (Debian).
-6. **Centralizar melhor** a coluna de leitura.
-7. **Leitor duplo**: dois documentos lado a lado.
+6. **Leitor duplo**: dois documentos lado a lado.
 
 ## Licença
 

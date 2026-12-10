@@ -8,7 +8,7 @@ Foram copiadas para ajustar a tipografia e o visual. Cada mudança está marcada
 `Leitor MD` (`grep -rn "Leitor MD" vendor`):
 
 - margem interna e entrelinha dos blocos de código;
-- tabelas com linhas, cabeçalho com fundo e altura mínima das células;
+- tabelas com linhas, cabeçalho com fundo e altura mínima das células; tabela larga rola para o lado em vez de alargar a coluna;
 - famílias de fonte próprias, entrelinha do texto e dos títulos, escala dos títulos e linha sob H1/H2;
 - código inline na mesma linha de base do texto, riscado desenhado à mão;
 - marcadores e itens de lista alinhados ao texto.

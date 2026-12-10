@@ -465,6 +465,12 @@ impl CommonMarkViewerInternal {
             // células com a altura mínima de uma linha de texto (alinha o código inline).
             let (mx, my) = (12.0_f32, 8.0_f32);
             let (ex, ey) = (24.0_f32, 10.0_f32);
+            // Leitor MD: a tabela não passa da largura da coluna (uma tabela larga alargava a
+            // coluna e o texto ficava torto); se não couber, rola para o lado.
+            egui::ScrollArea::horizontal()
+                .id_salt(id.with("rolar"))
+                .max_width(ui.available_width())
+                .show(ui, |ui| {
             egui::Frame::group(ui.style())
                 .inner_margin(egui::Margin::symmetric(mx as i8, my as i8))
                 .show(ui, |ui| {
@@ -550,6 +556,7 @@ impl CommonMarkViewerInternal {
                             pintor.vline(r.left() - ex / 2.0, topo..=base, traco);
                         }
                     }
+                });
                 });
 
             self.is_table = false;
