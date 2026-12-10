@@ -7,7 +7,7 @@
 //!   `xdg-mime`.
 //! - `leitor_md --atualizar`: de qualquer pasta, baixa o código novo (`git pull`) na pasta do
 //!   código de onde foi compilado, compila e instala.
-//! - `leitor_md --desinstalar`: desfaz o `--instalar` (a configuração do usuário fica).
+//! - `leitor_md --desinstalar`: desfaz o `--instalar` e apaga a configuração e a sessão.
 //!
 //! Se o leitor estiver aberto, ele recebe um pedido para fechar (e salva a sessão) e, depois
 //! da instalação, abre de novo. Do código-fonte: `cargo instalar` (`.cargo/config.toml`).
@@ -42,7 +42,7 @@ Uso:
   leitor_md [arquivos...]     abre os arquivos (na janela já aberta, se houver)
   leitor_md --instalar        instala na pasta do usuário e associa os arquivos .md
   leitor_md --atualizar       baixa o código novo (git pull), compila e instala
-  leitor_md --desinstalar     remove a instalação e as associações
+  leitor_md --desinstalar     remove tudo: programa, associações e configuração
   leitor_md --versao          mostra a versão
 
 Do código-fonte: cargo instalar / cargo desinstalar";
@@ -147,8 +147,18 @@ fn desinstalar() -> Result<String, String> {
         }
     }
     let mut msg = String::from("Leitor MD desinstalado.");
+    // Configuração e sessão também saem (a janela já fechou e salvou antes disso).
     if let Some(dados) = eframe::storage_dir(ID_APP).filter(|d| d.exists()) {
-        msg.push_str(&format!("\nA configuração continua em {} (apague a pasta se quiser).", dados.display()));
+        match fs::remove_dir_all(&dados) {
+            Ok(()) => {
+                // No Windows os dados ficam em `%APPDATA%\Leitor MD\data`: a pasta de cima
+                // também sai, se ficou vazia.
+                if let Some(pai) = dados.parent().filter(|p| p.file_name().is_some_and(|n| n == ID_APP)) {
+                    let _ = fs::remove_dir(pai);
+                }
+            }
+            Err(e) => msg.push_str(&format!("\nNão consegui apagar a configuração em {}: {e}", dados.display())),
+        }
     }
     Ok(msg)
 }
@@ -395,11 +405,26 @@ mod sistema {
         Ok(())
     }
 
-    /// Apaga o registro antigo por `Applications\leitor_md.exe` e o leitor da lista de
-    /// recentes do "Abrir com" (as entradas dos outros programas ficam).
+    /// Apaga o registro antigo por `Applications\leitor_md.exe`, o leitor da lista de
+    /// recentes do "Abrir com" e o `md_auto_file` que o Windows cria quando se escolhe um
+    /// exe por "Procurar" (apontava para uma compilação em `target\`). As entradas dos
+    /// outros programas ficam.
     fn limpar_aplicativo(raiz: &RegKey) {
         let _ = raiz.delete_subkey_all(APLICATIVO);
         for ext in EXTENSOES {
+            let auto = format!("{}_auto_file", &ext[1..]);
+            let comando = format!(r"{CLASSES}\{auto}\shell\open\command");
+            let do_leitor = raiz
+                .open_subkey(&comando)
+                .and_then(|k| k.get_value::<String, _>(""))
+                .is_ok_and(|c| c.to_ascii_lowercase().contains(NOME_EXE));
+            if do_leitor {
+                let _ = raiz.delete_subkey_all(format!(r"{CLASSES}\{auto}"));
+                if let Ok(k) = raiz.open_subkey_with_flags(format!(r"{EXPLORER}\{ext}\OpenWithProgids"), KEY_ALL_ACCESS) {
+                    let _ = k.delete_value(&auto);
+                }
+            }
+
             let Ok(k) = raiz.open_subkey_with_flags(format!(r"{EXPLORER}\{ext}\OpenWithList"), KEY_ALL_ACCESS) else { continue };
             for (c, v) in letras(&k) {
                 if v.eq_ignore_ascii_case(NOME_EXE) {
@@ -490,6 +515,12 @@ mod sistema {
             antes.set_value("b", &NOME_EXE).unwrap();
             antes.set_value("MRUList", &"ba").unwrap();
             raiz.create_subkey(APLICATIVO).unwrap();
+            // ... e o "Procurar" do "Abrir com" criou um md_auto_file para um exe de teste.
+            let auto = format!(r"{CLASSES}\md_auto_file");
+            let (cmd, _) = raiz.create_subkey(format!(r"{auto}\shell\open\command")).unwrap();
+            cmd.set_value("", &r#""C:\codigo\target\release\leitor_md.exe" "%1""#).unwrap();
+            let progids = format!(r"{EXPLORER}\.md\OpenWithProgids");
+            raiz.create_subkey(&progids).unwrap().0.set_value("md_auto_file", &"").unwrap();
 
             let exe = Path::new(r"C:\Programas\Leitor MD\leitor_md.exe");
             registrar_em(&raiz, exe).unwrap();
@@ -505,6 +536,8 @@ mod sistema {
             assert!(raiz.open_subkey(APLICATIVO).is_err());
             assert!(valor(&lista, "b").is_err());
             assert_eq!(valor(&lista, "MRUList").unwrap(), "a");
+            assert!(raiz.open_subkey(&auto).is_err());
+            assert!(valor(&progids, "md_auto_file").is_err());
 
             desregistrar_em(&raiz);
             assert!(raiz.open_subkey(r"Software\Classes\LeitorMD.md").is_err());
