@@ -1,8 +1,12 @@
+<img src="assets/leitor-md.svg" alt="Símbolo do Leitor MD" width="96" align="right">
+
 # MD Reader (Leitor MD)
 
 Leitor de Markdown leve e nativo, em Rust, para Windows e Linux (Debian).
 Sem Electron, sem Tauri, sem webview: a interface é desenhada pela GPU com
 [egui](https://github.com/emilk/egui). O executável tem cerca de 10 MB no Windows e 16 MB no Linux.
+
+![Leitor MD no tema escuro](assets/tela.png)
 
 - [Instalar](#instalar)
 - [Recursos](#recursos)
@@ -126,7 +130,7 @@ Fixos:
 Com o Rust instalado, dentro da pasta do projeto:
 
 ```bash
-cargo run -- exemplos/recursos.md   # rodar sem instalar
+cargo run -- README.md              # rodar sem instalar
 cargo instalar                      # compilar em release e rodar --instalar
 cargo desinstalar                   # rodar --desinstalar
 git pull && cargo instalar          # atualizar pelo código
@@ -166,7 +170,7 @@ Poucos testes, só de lógica que pode quebrar sem aparecer na tela: a ordem do 
 do Markdown em seções (notas de rodapé e referências), o destaque da busca, a rolagem da rodinha,
 a leitura de arquivos em Windows-1252 e o registro das associações (no Windows, numa chave
 temporária do registro; no Linux, numa pasta temporária). A interface se confere a olho:
-`cargo run -- exemplos/recursos.md`.
+`cargo run -- README.md`.
 
 | Variável | Efeito |
 |---|---|
@@ -194,7 +198,6 @@ A CI (`.github/workflows/ci.yml`) roda o `cargo test` no Linux e no Windows a ca
 | `src/instancia.rs` | Instância única (TCP em `127.0.0.1:47813`) |
 | `src/instalador.rs` | `--instalar`, `--atualizar`, `--desinstalar` |
 | `vendor/` | Cópia ajustada do egui_commonmark ([LEIA-ME](vendor/LEIA-ME.md)) |
-| `exemplos/` | Arquivos para testar; `tipografia.md` mostra todos os casos da tipografia |
 | `assets/leitor-md.svg` | Ícone |
 
 ## Pendências

@@ -1,6 +1,6 @@
 use super::*;
 
-/// As duas últimas pastas do caminho, para o topo: `leitor_md › exemplos`.
+/// As duas últimas pastas do caminho, para o topo: `projetos › notas`.
 /// Atalho para exibir: `Ctrl+,` e `Alt+←` em vez de `Ctrl+Comma` e `Alt+Left`.
 pub(crate) fn formatar_atalho(ctx: &egui::Context, a: &egui::KeyboardShortcut) -> String {
     ctx.format_shortcut(a)
