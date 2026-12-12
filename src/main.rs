@@ -389,8 +389,15 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if janela_independente() {
+            return;
+        }
         eframe::set_value(storage, CHAVE_CONFIG, &self.cfg);
         eframe::set_value(storage, CHAVE_SESSAO, &self.sessao());
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        !janela_independente()
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -544,6 +551,12 @@ fn icone_da_janela() -> Option<Arc<egui::IconData>> {
     Some(Arc::new(egui::IconData { rgba, width: img.size[0] as u32, height: img.size[1] as u32 }))
 }
 
+/// `LEITOR_NOVA_JANELA`: janela independente, para testes. Ela lê a configuração e a sessão,
+/// mas não grava nada (não troca as abas nem a posição da janela de quem usa o leitor).
+fn janela_independente() -> bool {
+    std::env::var_os("LEITOR_NOVA_JANELA").is_some()
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // --instalar, --atualizar, --desinstalar, --versao, --ajuda
@@ -555,7 +568,7 @@ fn main() -> eframe::Result {
 
     // Já existe uma janela? Entrega os arquivos a ela e sai.
     // (LEITOR_NOVA_JANELA força uma janela independente.)
-    let listener = if std::env::var_os("LEITOR_NOVA_JANELA").is_some() {
+    let listener = if janela_independente() {
         None
     } else {
         match instancia::escutar() {
@@ -586,7 +599,7 @@ fn main() -> eframe::Result {
     {
         janela = janela.with_app_id(instalador::ID_APP);
     }
-    let opcoes = eframe::NativeOptions { viewport: janela, ..Default::default() };
+    let opcoes = eframe::NativeOptions { viewport: janela, persist_window: !janela_independente(), ..Default::default() };
     eframe::run_native(
         "Leitor MD",
         opcoes,
