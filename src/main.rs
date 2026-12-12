@@ -2,6 +2,7 @@
 
 mod atalhos;
 mod documento;
+mod ui_abas;
 mod ui_barras;
 mod ui_config;
 mod ui_conteudo;
